@@ -35,16 +35,22 @@ function takeFallback(...urls) {
 }
 let appCache = { at: 0, info: null };
 
-async function ping(force = false) {
-  if (!force && Date.now() - appCache.at < 8000) return appCache.info;
+async function askApp(ms) {
   const ctl = new AbortController();
-  const t = setTimeout(() => ctl.abort(), 800);
-  let info = null;
+  const t = setTimeout(() => ctl.abort(), ms);
   try {
     const r = await fetch(API + "/ping", { headers: HDR, signal: ctl.signal, cache: "no-store" });
-    if (r.ok) info = await r.json();
-  } catch (e) {}
-  clearTimeout(t);
+    return r.ok ? await r.json() : null;
+  } catch (e) { return null; } finally { clearTimeout(t); }
+}
+
+async function ping(force = false) {
+  // a good answer is reused for 8 s; "not running" only for 1.5 s, so one slow reply
+  // (app starting, worker just woken) doesn't send the next downloads to the browser
+  const ttl = appCache.info ? 8000 : 1500;
+  if (!force && Date.now() - appCache.at < ttl) return appCache.info;
+  let info = await askApp(800);
+  if (!info) info = await askApp(2000);
   appCache = { at: Date.now(), info };
   chrome.action.setBadgeText({ text: info ? "" : "off" });
   if (!info) chrome.action.setBadgeBackgroundColor({ color: "#8e8e93" });
@@ -90,6 +96,21 @@ function flash(text, color) {
 const baseName = p => (p || "").split(/[\\/]/).pop();
 // Links like download.php?id=7 or get.aspx name the script, not the file. Their real type comes
 // from the server (MIME type or Content-Disposition), so they must not be judged by "php".
+// What the browser should keep showing itself even when Tornado is on: pages, text and pictures.
+const BROWSER_NATIVE = new Set(["html", "htm", "xhtml", "shtml", "php", "asp", "aspx", "jsp", "txt", "json", "xml", "css", "js", "mjs",
+  "map", "webmanifest", "ics", "vcf", "eml", "svg", "ico", "png", "jpg", "jpeg", "gif", "webp", "bmp", "avif", "heic", "tif", "tiff"]);
+
+// Should a browser download of this type go to Tornado?
+//  - a type Tornado knows: follow the user's list in Settings (they may have turned it off)
+//  - any other type (bin, img, torrent, ipa, ova, …): yes, unless the browser shows it itself
+function wantsType(ext, mime, app) {
+  if (!ext) return !/^text\/|^image\//i.test(mime || "");
+  const catchList = app.catchTypes || [];
+  if (!app.knownTypes) return !catchList.length || catchList.includes(ext);   // older app
+  if (app.knownTypes.includes(ext)) return catchList.includes(ext);
+  return !BROWSER_NATIVE.has(ext);
+}
+
 const SCRIPT_EXT = new Set(["php", "asp", "aspx", "jsp", "jspx", "cgi", "pl", "py", "do", "action", "ashx", "axd", "cfm", "htm", "html", "shtml", "xhtml"]);
 const extOf = s => { const m = /\.([a-z0-9]{1,6})$/i.exec((s || "").split(/[?#]/)[0]); return m ? m[1].toLowerCase() : ""; };
 const MIME_EXT = { "application/pdf": "pdf", "application/zip": "zip", "application/x-zip-compressed": "zip", "video/mp4": "mp4",
@@ -118,8 +139,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
   let urlExt = extOf(url);
   if (SCRIPT_EXT.has(urlExt)) urlExt = "";
   const ext = extOf(item.filename) || MIME_EXT[(item.mime || "").split(";")[0].trim().toLowerCase()] || urlExt || "";
-  if (ext && app.catchTypes && app.catchTypes.length && !app.catchTypes.includes(ext)) return;
-  if (!ext && /^text\/|^image\//.test(item.mime || "")) return;
+  if (!wantsType(ext, item.mime, app)) return;
   try {
     await chrome.downloads.cancel(item.id);
     chrome.downloads.erase({ id: item.id }).catch(() => {});
@@ -156,7 +176,7 @@ function noteMedia(d) {
   if (list.some(x => x.url === u)) return;
   // HLS sub-playlists are skipped when the master was already seen
   if (type === "HLS stream" && list.some(x => x.type === "HLS stream") && /chunklist|index_\d|_\d+p\.m3u8|\/\d+\/[^/]*\.m3u8/i.test(u)) return;
-  list.unshift({ url: u, type, size: len, time: Date.now() });
+  list.unshift({ url: u, type, size: len, time: Date.now(), frameId: d.frameId });
   media.set(d.tabId, list.slice(0, 15));
   saveMedia();
   chrome.tabs.sendMessage(d.tabId, { type: "media-found", count: media.get(d.tabId).length }).catch(() => {});
@@ -168,7 +188,20 @@ chrome.tabs.onRemoved.addListener(tabId => loadMedia().then(() => { media.delete
 const VIDEO_SITES = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|x\.com|twitter\.com|vimeo\.com|dailymotion\.com|twitch\.tv|reddit\.com|bilibili\.com|soundcloud\.com|streamable\.com|rumble\.com|vk\.com|ok\.ru|linkedin\.com|pinterest\.com)$/i;
 
 // Decide what to send for a "Download video" click.
-async function downloadVideo({ pageUrl, frameUrl, src, title, quality }, tabId) {
+// ad servers whose streams must never be mistaken for the video you're watching
+const AD_HOSTS = /(doubleclick|googlesyndication|googleads|g\.doubleclick|imasdk|adservice|adnxs|moatads|springserve|spotx|teads|freewheel|innovid|serving-sys|adsrvr|pubmatic|smartadserver|criteo|taboola|outbrain)\./i;
+
+// Picks the stream for a "Download video" click: from the clicked video's frame when
+// possible, never from an ad server; for plain files the biggest one.
+function pickStream(found, frameId) {
+  let c = found.filter(x => { try { return !AD_HOSTS.test(new URL(x.url).hostname + ".") && !/[/_.-](ads?|preroll|vast)[/_.-]/i.test(x.url); } catch (e) { return false; } });
+  if (frameId != null) { const same = c.filter(x => x.frameId === frameId); if (same.length) c = same; }
+  const stream = c.find(x => x.type === "HLS stream" || x.type === "DASH stream");   // newest first
+  if (stream) return stream;
+  return c.filter(x => x.type === "Video file").sort((a, b) => (b.size || 0) - (a.size || 0))[0];
+}
+
+async function downloadVideo({ pageUrl, frameUrl, src, title, quality, frameId }, tabId) {
   const app = await ping(true);
   if (!app) throw new Error("Tornado isn't running");
   let host = ""; try { host = new URL(frameUrl || pageUrl).hostname; } catch (e) {}
@@ -176,7 +209,7 @@ async function downloadVideo({ pageUrl, frameUrl, src, title, quality }, tabId) 
   if (VIDEO_SITES.test(host)) return sendVideo(frameUrl || pageUrl, { referrer: ref, pageUrl, quality });
   if (src && /^https?:/i.test(src) && !/\.m3u8|\.mpd/i.test(src)) return sendFile(src, { referrer: ref, filename: title ? title.replace(/[\\/:*?"<>|]/g, "_").slice(0, 120) + "." + (extOf(src) || "mp4") : "" , pageUrl });
   const found = await mediaFor(tabId);
-  const stream = found.find(x => x.type === "HLS stream" || x.type === "DASH stream") || found.find(x => x.type === "Video file");
+  const stream = pickStream(found, frameId);
   if (stream) {
     if (stream.type === "Video file") return sendFile(stream.url, { referrer: ref, pageUrl });
     return sendVideo(stream.url, { referrer: ref, pageUrl, quality });
@@ -259,7 +292,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       } else if (msg.type === "app") {
         reply({ app: await ping() });
       } else if (msg.type === "video") {
-        await downloadVideo({ ...msg, pageUrl: sender.tab ? sender.tab.url : msg.pageUrl }, tabId);
+        await downloadVideo({ ...msg, pageUrl: sender.tab ? sender.tab.url : msg.pageUrl, frameId: sender.frameId }, tabId);
         reply({ ok: true });
       } else if (msg.type === "media") {
         const m = (await mediaFor(msg.tabId)).find(x => x.url === msg.url);
