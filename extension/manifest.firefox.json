@@ -53,5 +53,13 @@
       "id": "tornado@raiyanrhythm",
       "strict_min_version": "121.0"
     }
+  },
+  "commands": {
+    "download-video": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Download the video on this page with Tornado"
+    }
   }
 }

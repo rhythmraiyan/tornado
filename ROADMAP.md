@@ -13,6 +13,17 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 - ✅ **Automated tests** in CI (#15)
 - 🐛 Fixed: concurrent saves could tear `state.json` and lose the download list (found by the race detector)
 
+## Done in 2.2
+- ✅ **Batch downloads** with `[001-120]` / `[a-f]` ranges (IDM's "Add batch download")
+- ✅ **Command line**: `Tornado.exe <url>`, `--add`, `--folder`, `--video`, `--quality`, `--paused` (IDM's `/d /p /a`)
+- ✅ **HTTP Digest login** (#9, partial: no FTP/NTLM yet)
+- ✅ **Extension**: catches files served by `download.php?id=…`-style links; Alt+click bypass; per-site switch; video links from the right-click menu download as video; Alt+Shift+D shortcut; found videos survive the service worker sleeping
+- ✅ **Updates verified** against the release's SHA256SUMS before they run
+- ✅ **Mark-of-the-Web** on finished files (SmartScreen / Protected View, as with browser downloads)
+- 🐛 Fixed: a download resumed with fewer connections than it had parts could end with "download stopped before completion"
+- 🐛 Fixed: "Time left" never showed while downloading
+- 🐛 Fixed: Restart racing the background loop could crash the app; "max active downloads" could be exceeded
+
 ## Where Tornado loses today
 
 ### P0: blocks adoption

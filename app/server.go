@@ -121,6 +121,23 @@ func (s *Server) Start() error {
 	mux.HandleFunc("/add", func(w http.ResponseWriter, r *http.Request) { s.handleExt(w, r, "file") })
 	mux.HandleFunc("/video", func(w http.ResponseWriter, r *http.Request) { s.handleExt(w, r, "video") })
 	mux.HandleFunc("/grab", func(w http.ResponseWriter, r *http.Request) { s.handleExt(w, r, "grab") })
+	mux.HandleFunc("/cli", func(w http.ResponseWriter, r *http.Request) {
+		if !s.extOK(r) || r.Method != "POST" {
+			http.Error(w, "forbidden", 403)
+			return
+		}
+		var c cliAdd
+		if readBody(r, &c) != nil {
+			writeJSON(w, 400, map[string]any{"error": "bad request"})
+			return
+		}
+		n, err := s.m.addFromCLI(c)
+		if err != nil {
+			writeJSON(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "added": n})
+	})
 	mux.HandleFunc("/show", func(w http.ResponseWriter, r *http.Request) {
 		if !s.extOK(r) {
 			http.Error(w, "forbidden", 403)
@@ -333,6 +350,11 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			fail("Paste at least one link that starts with http:// or https://")
 			return
 		}
+		urls, err := expandLinks(urls) // batch patterns like img[001-120].jpg
+		if err != nil {
+			fail(err.Error())
+			return
+		}
 		for _, u := range urls {
 			m.Add(AddOptions{URL: u, Folder: str("folder"), Connections: num("connections"),
 				Video: boolean("video") || IsStreamURL(u), Quality: str("quality"), Paused: boolean("paused"),
@@ -366,7 +388,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		ok()
 	case "restart":
 		if it != nil {
-			go func() { it.Reset(); delete(m.seenDone, it.ID); m.Tick() }()
+			go func() { it.Reset(); m.forgetAnnounced(it.ID); m.Tick() }()
 		}
 		ok()
 	case "remove":

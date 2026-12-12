@@ -108,7 +108,14 @@ func (it *Item) runVideo(ctx context.Context) error {
 	if p := proxyURLForTools(); p != "" {
 		args = append(args, "--proxy", p)
 	}
-	if lim := settings.SpeedLimitKB; lim > 0 {
+	// the tighter of the global and this download's own limit
+	lim := settings.SpeedLimitKB
+	it.lock()
+	if own := it.SpeedLimitKB; own > 0 && (lim == 0 || own < lim) {
+		lim = own
+	}
+	it.unlock()
+	if lim > 0 {
 		args = append(args, "-r", fmt.Sprintf("%dK", lim))
 	}
 	var cookieFile string

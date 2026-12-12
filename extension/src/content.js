@@ -114,6 +114,17 @@
   menu.addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) { e.stopPropagation(); download(b.dataset.q); } });
   document.addEventListener("click", (e) => { if (!(e.composedPath && e.composedPath().includes(host))) { menu.classList.remove("show"); } }, true);
 
+  // Alt+click a link to download it with the browser instead of Tornado (as in IDM).
+  // Chrome itself downloads Alt-clicked links; this tells Tornado to leave that one alone.
+  // Sent on mousedown too, so the note reaches the extension before the download starts.
+  const bypass = (e) => {
+    if (!e.altKey || e.button !== 0) return;
+    const a = e.composedPath ? e.composedPath().find(n => n && n.tagName === "A" && n.href) : null;
+    if (a && /^https?:/i.test(a.href)) { try { chrome.runtime.sendMessage({ type: "bypass", url: a.href }); } catch (err) {} }
+  };
+  document.addEventListener("mousedown", bypass, true);
+  document.addEventListener("click", bypass, true);
+
   chrome.runtime.onMessage.addListener((m) => {
     if (m.type === "media-found") { const v = bestVideo(); if (v && !W.classList.contains("show")) show(v); }
   });

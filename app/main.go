@@ -118,7 +118,13 @@ func main() {
 	if has("--setup-browser") {
 		startPage = "/setup-browser"
 	}
-	if alreadyRunning() {
+	cli := parseCLI(args)
+	if len(cli.URLs) > 0 {
+		if sendToRunning(cli) {
+			return // the running copy took the links
+		}
+		background = true // start in the tray; the links are added below
+	} else if alreadyRunning() {
 		return // the running copy was asked to show itself
 	}
 	logFile, _ := os.OpenFile(filepath.Join(dataDir(), "tornado.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
@@ -135,6 +141,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "server:", err)
 		fatalBox("Tornado couldn't start because another program is using its port (47321).")
 		return
+	}
+	if len(cli.URLs) > 0 {
+		if _, err := m.addFromCLI(cli); err != nil {
+			fmt.Fprintln(os.Stderr, "command line:", err)
+		}
 	}
 	// keep "start with Windows" in sync with the setting
 	sh.SetAutostart(currentSettings().StartWithWindows)
