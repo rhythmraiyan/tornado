@@ -29,10 +29,11 @@ jobs:
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Vet
+        # -unsafeptr=false: Win32/COM calls convert uintptr handles to pointers by design
         shell: pwsh
         run: |
-          cd app; go mod tidy; go vet ./... ; cd ..
-          cd setup; New-Item payload.zip -ItemType File -Force | Out-Null; go mod tidy; go vet ./...
+          cd app; go mod tidy; go vet -unsafeptr=false ./... ; if ($LASTEXITCODE) { exit 1 }; cd ..
+          cd setup; New-Item payload.zip -ItemType File -Force | Out-Null; go mod tidy; go vet -unsafeptr=false ./...
 
       - name: Build installer
         shell: pwsh
