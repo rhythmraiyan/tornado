@@ -270,8 +270,14 @@ func FriendlyError(err error) string {
 	if errors.As(err, &ne) && ne.Timeout() {
 		return "The connection timed out. Check your internet and press Resume."
 	}
+	var nr *errNoRoom
+	if errors.As(err, &nr) {
+		return nr.msg
+	}
 	t := strings.ToLower(err.Error())
 	switch {
+	case strings.Contains(t, "file too large") || strings.Contains(t, "file size limit"):
+		return "This file is too big for that drive (FAT32 drives can't hold files over 4 GB). Pick a folder on another drive."
 	case strings.Contains(t, "no such host") || strings.Contains(t, "dns"):
 		return "Couldn't find the server. Check the link or your internet connection."
 	case strings.Contains(t, "refused"):

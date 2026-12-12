@@ -503,15 +503,9 @@ func (it *Item) runSegmented(ctx context.Context, part string) error {
 	}
 	it.unlock()
 	if fresh {
-		f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o644)
-		if err != nil {
+		if err := preparePartFile(part, size); err != nil {
 			return err
 		}
-		if err := f.Truncate(size); err != nil {
-			f.Close()
-			return err
-		}
-		f.Close()
 		n := int64(conns)
 		if max := size / minSplit; max < n {
 			n = max
@@ -788,6 +782,10 @@ func (it *Item) runSingle(ctx context.Context, part string) error {
 			return
 		}
 		defer resp.Body.Close()
+		if err := checkRoom(filepath.Dir(part), max(size, resp.ContentLength)); err != nil {
+			runErr = err
+			return
+		}
 		f, err := os.Create(part)
 		if err != nil {
 			runErr = err
