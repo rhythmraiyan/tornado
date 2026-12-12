@@ -48,6 +48,7 @@ type fileServer struct {
 	status    atomic.Int32 // force a status code (e.g. 429) while > 0 ...
 	statusN   atomic.Int32 // ... for this many requests
 	needAuth  string       // "user:pass" for Basic auth
+	fullFor0  bool         // answer "bytes=0-" with a plain 200, like some CDNs (allowed by RFC 9110)
 	requests  atomic.Int32
 }
 
@@ -70,7 +71,7 @@ func (s *fileServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := filepath.Base(r.URL.Path)
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
 	a, b := int64(0), int64(len(s.data)-1)
-	if rg := r.Header.Get("Range"); s.ranges && rg != "" {
+	if rg := r.Header.Get("Range"); s.ranges && rg != "" && !(s.fullFor0 && rg == "bytes=0-") {
 		fmt.Sscanf(strings.TrimPrefix(rg, "bytes="), "%d-%d", &a, &b)
 		if b <= 0 || b >= int64(len(s.data)) {
 			b = int64(len(s.data) - 1)

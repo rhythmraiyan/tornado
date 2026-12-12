@@ -397,6 +397,21 @@ func (it *Item) probe(ctx context.Context, url string) (*probeResult, error) {
 		r.size = resp.ContentLength
 	}
 	r.filename = FilenameFromResponse(resp, url)
+	// Servers may answer "bytes=0-" with a plain 200 even when they support ranges
+	// (RFC 9110 allows it; several CDNs and file hosts do). Before settling for one
+	// connection and no resume, ask for the last byte: a 206 means ranges work.
+	if !r.resumable && resp.StatusCode == 200 && r.size > 1 && !strings.EqualFold(resp.Header.Get("Accept-Ranges"), "none") {
+		resp.Body.Close()
+		if c, err := it.request(ctx, r.finalURL, r.size-1, r.size-1); err == nil {
+			if c.StatusCode == 206 {
+				if m := contentRangeTotal.FindStringSubmatch(c.Header.Get("Content-Range")); m != nil {
+					total, _ := strconv.ParseInt(m[1], 10, 64)
+					r.resumable = total == r.size
+				}
+			}
+			c.Body.Close()
+		}
+	}
 	return r, nil
 }
 
@@ -503,15 +518,9 @@ func (it *Item) runSegmented(ctx context.Context, part string) error {
 	}
 	it.unlock()
 	if fresh {
-		f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o644)
-		if err != nil {
+		if err := preparePartFile(part, size); err != nil {
 			return err
 		}
-		if err := f.Truncate(size); err != nil {
-			f.Close()
-			return err
-		}
-		f.Close()
 		n := int64(conns)
 		if max := size / minSplit; max < n {
 			n = max
@@ -700,11 +709,16 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 						n = int(remaining)
 					}
 					wpos := seg.Pos
-					seg.Pos += int64(n)
 					it.unlock()
+					// Write first, then record progress: the saved position must never get ahead
+					// of the bytes on disk, or a resume after a crash leaves a hole of zeros.
+					// (Only this connection moves seg.Pos; a split always lands past this write.)
 					if _, werr := f.WriteAt(buf[:n], wpos); werr != nil {
 						return &fatalErr{werr}
 					}
+					it.lock()
+					seg.Pos = wpos + int64(n)
+					it.unlock()
 					retries = 0
 					limiter.Take(ctx, n)
 					it.itemLimiter().Take(ctx, n)
@@ -788,6 +802,10 @@ func (it *Item) runSingle(ctx context.Context, part string) error {
 			return
 		}
 		defer resp.Body.Close()
+		if err := checkRoom(filepath.Dir(part), max(size, resp.ContentLength)); err != nil {
+			runErr = err
+			return
+		}
 		f, err := os.Create(part)
 		if err != nil {
 			runErr = err
