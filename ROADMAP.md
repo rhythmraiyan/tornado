@@ -2,6 +2,17 @@
 
 IDM has shipped for 20+ years. Its engine is battle-tested, its browser integration is one click, and it is tiny and instant. Tornado already wins on price, openness, design and video coverage (yt-dlp handles far more sites than IDM's grabber). Below is where it still loses, ranked by how much it matters to a real user.
 
+## Done in 2.1
+- ✅ **Download File Info dialog** (#3), with duplicate detection (#12)
+- ✅ **Cookies and passwords encrypted at rest** with DPAPI, wiped on completion (#4)
+- ✅ **Auto-updater** for Tornado + daily yt-dlp update (#6)
+- ✅ **429/503 backoff with Retry-After** and retrying first requests (#10, partial: connection count is still fixed)
+- ✅ **Per-download speed limits**; speed limiter rewritten so limits are exact across many connections (#11, partial)
+- ✅ **HTTP Basic login prompt** (#9, partial: no FTP/NTLM yet)
+- ✅ **Microsoft Defender scan** after download
+- ✅ **Automated tests** in CI (#15)
+- 🐛 Fixed: concurrent saves could tear `state.json` and lose the download list (found by the race detector)
+
 ## Where Tornado loses today
 
 ### P0: blocks adoption

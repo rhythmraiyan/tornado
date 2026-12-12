@@ -90,6 +90,8 @@ func (s *Server) Start() error {
 			s.page(w, "progress.html")
 		case "/setup-browser":
 			s.page(w, "setup-browser.html")
+		case "/confirm":
+			s.page(w, "confirm.html")
 		case "/icon.png", "/static/common.js", "/static/base.css":
 			name := path.Base(r.URL.Path)
 			b, err := uiFS.ReadFile("ui/" + name)
@@ -233,9 +235,14 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, kind string) 
 	if p.Filename != "" && !video {
 		fn = SafeFilename(p.Filename)
 	}
+	ask := !video && st.AskBeforeDownload
 	it := s.m.Add(AddOptions{URL: p.URL, Filename: fn, Headers: h, Video: video, Quality: p.Quality,
-		PageURL: p.PageURL, FromBrowser: true, ShowWindow: true})
-	s.m.push("added", it.DisplayName(), it.ID)
+		PageURL: p.PageURL, FromBrowser: true, ShowWindow: !ask, Pending: ask})
+	if ask {
+		s.shell.OpenConfirm(it.ID)
+	} else {
+		s.m.push("added", it.DisplayName(), it.ID)
+	}
 	writeJSON(w, 200, map[string]any{"ok": true, "id": it.ID})
 }
 
@@ -269,6 +276,13 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, 200, map[string]any{"item": it.View(), "showComplete": st.ShowComplete})
 		case "browsers":
 			writeJSON(w, 200, map[string]any{"browsers": s.shell.DetectBrowsers()})
+		case "preview":
+			it := s.m.Get(r.URL.Query().Get("id"))
+			if it == nil {
+				writeJSON(w, 404, map[string]any{"gone": true})
+				return
+			}
+			writeJSON(w, 200, s.m.PreviewInfo(it))
 		default:
 			writeJSON(w, 404, map[string]any{"error": "not found"})
 		}
@@ -479,6 +493,57 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "copy":
 		s.shell.WriteClipboard(str("text"))
 		ok()
+	case "confirm":
+		if it == nil {
+			fail("This download is no longer in the list.")
+			return
+		}
+		if boolean("dontAsk") {
+			m.UpdateSettings(map[string]json.RawMessage{"ask_before_download": json.RawMessage("false")})
+		}
+		m.Confirm(it, ConfirmOptions{Filename: str("filename"), Folder: str("folder"), Start: boolean("start")})
+		s.shell.CloseProgress("c:" + it.ID)
+		ok()
+	case "cancelPending":
+		if it != nil {
+			go m.Remove(it, false)
+			s.shell.CloseProgress("c:" + it.ID)
+		}
+		ok()
+	case "closeConfirm":
+		s.shell.CloseProgress("c:" + str("id"))
+		ok()
+	case "login":
+		if it == nil {
+			fail("Download not found")
+			return
+		}
+		if err := m.SetLogin(it, str("user"), str("pass")); err != nil {
+			fail(err.Error())
+			return
+		}
+		ok()
+	case "speedLimit":
+		if it != nil {
+			it.lock()
+			it.SpeedLimitKB = max(0, num("kb"))
+			it.unlock()
+			m.Save()
+		}
+		ok()
+	case "checkUpdate":
+		u, err := CheckForUpdate()
+		switch {
+		case err != nil:
+			writeJSON(w, 200, map[string]any{"ok": false, "error": "Couldn't check for updates right now."})
+		case u == nil:
+			writeJSON(w, 200, map[string]any{"ok": true, "upToDate": true, "version": AppVersion})
+		default:
+			writeJSON(w, 200, map[string]any{"ok": true, "update": u})
+		}
+	case "installUpdate":
+		InstallUpdate(s.shell)
+		ok()
 	case "quit":
 		ok()
 		go func() { time.Sleep(200 * time.Millisecond); s.shell.Quit() }()
@@ -510,7 +575,7 @@ func (s *Server) state(since int) map[string]any {
 	return map[string]any{"downloads": views, "settings": currentSettings(), "totalSpeed": s.m.TotalSpeed(),
 		"clipboard": clip, "events": ev, "eventSeq": seq, "videoAvailable": VideoAvailable(),
 		"ffmpeg": toolPath("ffmpeg") != "", "native": isWindows, "version": AppVersion,
-		"grab": grab, "grabPage": grabPage, "platform": platformName()}
+		"grab": grab, "grabPage": grabPage, "platform": platformName(), "update": currentUpdate()}
 }
 
 // ------------------------------------------------------------------ site grabber
@@ -531,7 +596,7 @@ func grabLinks(page string) ([]map[string]string, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
-		return nil, &HTTPStatusError{resp.StatusCode}
+		return nil, &HTTPStatusError{Code: resp.StatusCode}
 	}
 	body, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	base := resp.Request.URL

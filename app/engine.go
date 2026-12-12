@@ -44,7 +44,11 @@ type Item struct {
 	Size         int64             `json:"size"` // -1 = unknown
 	Resumable    bool              `json:"resumable"`
 	Connections  int               `json:"connections"`
-	Headers      map[string]string `json:"headers,omitempty"`
+	Headers      map[string]string `json:"-"`                    // runtime only; persisted via SafeHeaders + Sealed
+	SafeHeaders  map[string]string `json:"headers,omitempty"`    // non-secret headers (Referer, User-Agent)
+	Sealed       string            `json:"sealed,omitempty"`     // Cookie/Authorization, encrypted with DPAPI
+	SpeedLimitKB int               `json:"speedLimitKB,omitempty"` // per-download limit, 0 = none
+	ScanResult   string            `json:"scan,omitempty"`
 	Segments     []*Segment        `json:"segments,omitempty"`
 	Status       string            `json:"status"`
 	Error        string            `json:"error,omitempty"`
@@ -55,6 +59,7 @@ type Item struct {
 	SHA256       string            `json:"sha256,omitempty"`
 	FromBrowser  bool              `json:"fromBrowser,omitempty"`
 	ShowWindow   bool              `json:"-"`
+	itemLim      *rateLimiter
 
 	speed       float64
 	activeConns int
@@ -157,6 +162,9 @@ func (it *Item) Start() {
 		} else {
 			err = it.runFile(ctx)
 		}
+		if err == nil && ctx.Err() == nil {
+			err = it.scanIfEnabled()
+		}
 		it.lock()
 		defer it.unlock()
 		switch {
@@ -164,6 +172,9 @@ func (it *Item) Start() {
 			if it.Status != "Completed" {
 				it.Status = "Paused"
 			}
+		case err != nil && isAuthError(err):
+			it.Status = "NeedsLogin"
+			it.Error = "This server needs a username and password."
 		case err != nil:
 			it.Status = "Error"
 			if it.Error == "" {
@@ -173,6 +184,9 @@ func (it *Item) Start() {
 			it.Status = "Completed"
 			it.Finished = time.Now().Unix()
 			it.Error = ""
+			// secrets are only needed while downloading
+			delete(it.Headers, "Cookie")
+			delete(it.Headers, "Authorization")
 		}
 	}()
 }
@@ -250,8 +264,14 @@ func (it *Item) request(ctx context.Context, url string, start, end int64) (*htt
 		return nil, err
 	}
 	if resp.StatusCode >= 400 {
+		he := &HTTPStatusError{Code: resp.StatusCode, Auth: resp.Header.Get("WWW-Authenticate")}
+		if ra := resp.Header.Get("Retry-After"); ra != "" {
+			if secs, err := strconv.Atoi(strings.TrimSpace(ra)); err == nil {
+				he.RetryAfter = time.Duration(secs) * time.Second
+			}
+		}
 		resp.Body.Close()
-		return nil, &HTTPStatusError{resp.StatusCode}
+		return nil, he
 	}
 	return resp, nil
 }
@@ -295,7 +315,7 @@ func (it *Item) runFile(ctx context.Context) error {
 	it.unlock()
 
 	if needProbe {
-		p, err := it.probe(ctx, url)
+		p, err := it.probeWithRetry(ctx, url)
 		if err != nil {
 			return err
 		}
@@ -563,6 +583,7 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 					}
 					retries = 0
 					limiter.Take(ctx, n)
+					it.itemLimiter().Take(ctx, n)
 				}
 				if rerr == io.EOF {
 					return nil
@@ -591,6 +612,10 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 			return err
 		}
 		wait := time.Duration(1<<uint(min(retries, 5))) * time.Second
+		if he != nil && (he.Code == 429 || he.Code == 503) {
+			// the server asked us to slow down: honour Retry-After
+			wait = backoffFor(he, retries)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -649,6 +674,7 @@ func (it *Item) runSingle(ctx context.Context, part string) error {
 				it.DoneBytes += int64(n)
 				it.unlock()
 				limiter.Take(ctx, n)
+				it.itemLimiter().Take(ctx, n)
 			}
 			if rerr == io.EOF {
 				break
@@ -720,11 +746,95 @@ func (it *Item) monitor(ctx context.Context, wg *sync.WaitGroup) {
 	}
 }
 
+// scanIfEnabled runs Microsoft Defender on a finished file (Windows only).
+func (it *Item) scanIfEnabled() error {
+	if !currentSettings().ScanDownloads {
+		return nil
+	}
+	it.lock()
+	p := it.Path
+	it.Status = "Scanning"
+	it.speed = 0
+	it.unlock()
+	if p == "" || !exists(p) {
+		return nil
+	}
+	res := scanFile(p)
+	it.lock()
+	it.ScanResult = res
+	it.unlock()
+	if res == "threat" {
+		it.lock()
+		it.Error = "Microsoft Defender found a threat in this file and blocked it."
+		it.unlock()
+		return errors.New(it.Error)
+	}
+	return nil
+}
+
+// probeWithRetry retries the first request on busy/unavailable servers and dropped connections.
+func (it *Item) probeWithRetry(ctx context.Context, url string) (*probeResult, error) {
+	var last error
+	for attempt := 1; attempt <= 6; attempt++ {
+		p, err := it.probe(ctx, url)
+		if err == nil {
+			return p, nil
+		}
+		last = err
+		var he *HTTPStatusError
+		if errors.As(err, &he) && he.Code < 500 && he.Code != 429 && he.Code != 408 {
+			return nil, err // 401/403/404…: retrying won't help
+		}
+		wait := time.Duration(attempt) * 2 * time.Second
+		if he != nil {
+			wait = backoffFor(he, attempt)
+		}
+		it.lock()
+		it.Status = "Connecting"
+		it.unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return nil, last
+}
+
+func backoffFor(he *HTTPStatusError, attempt int) time.Duration {
+	if he.RetryAfter > 0 && he.RetryAfter <= 2*time.Minute {
+		return he.RetryAfter
+	}
+	return time.Duration(min(attempt*3, 30)) * time.Second
+}
+
+func isAuthError(err error) bool {
+	var he *HTTPStatusError
+	return errors.As(err, &he) && he.Code == 401
+}
+
+func (it *Item) itemLimiter() *rateLimiter {
+	it.lock()
+	defer it.unlock()
+	if it.itemLim == nil {
+		it.itemLim = &rateLimiter{last: time.Now()}
+	}
+	want := float64(it.SpeedLimitKB) * 1024
+	it.itemLim.mu.Lock()
+	if it.itemLim.rate != want {
+		it.itemLim.rate, it.itemLim.next = want, time.Time{}
+	}
+	it.itemLim.mu.Unlock()
+	return it.itemLim
+}
+
 // ------------------------------------------------------------------ limiter
 
 type rateLimiter struct {
-	mu    sync.Mutex
-	rate  float64 // bytes per second, 0 = unlimited
+	mu   sync.Mutex
+	rate float64   // bytes per second, 0 = unlimited
+	next time.Time // when the next byte may be sent
+	// kept for compatibility with older callers
 	allow float64
 	last  time.Time
 }
@@ -734,11 +844,13 @@ var limiter = &rateLimiter{last: time.Now()}
 func (l *rateLimiter) SetRate(bps float64) {
 	l.mu.Lock()
 	l.rate = bps
-	l.allow = 0
-	l.last = time.Now()
+	l.next = time.Time{}
 	l.mu.Unlock()
 }
 
+// Take reserves a time slot for n bytes and sleeps until it starts. Every caller gets
+// its own slot, so many connections sharing one limiter add up to exactly the rate.
+// A quarter-second of burst is allowed so short pauses don't waste bandwidth.
 func (l *rateLimiter) Take(ctx context.Context, n int) {
 	l.mu.Lock()
 	if l.rate <= 0 {
@@ -746,21 +858,19 @@ func (l *rateLimiter) Take(ctx context.Context, n int) {
 		return
 	}
 	now := time.Now()
-	l.allow += now.Sub(l.last).Seconds() * l.rate
-	if l.allow > l.rate {
-		l.allow = l.rate
+	start := l.next
+	if floor := now.Add(-250 * time.Millisecond); start.Before(floor) {
+		start = floor
 	}
-	l.last = now
-	l.allow -= float64(n)
-	var wait time.Duration
-	if l.allow < 0 {
-		wait = time.Duration(-l.allow / l.rate * float64(time.Second))
-	}
+	l.next = start.Add(time.Duration(float64(n) / l.rate * float64(time.Second)))
+	wait := l.next.Sub(now)
 	l.mu.Unlock()
 	if wait > 0 {
+		t := time.NewTimer(wait)
 		select {
 		case <-ctx.Done():
-		case <-time.After(wait):
+		case <-t.C:
 		}
+		t.Stop()
 	}
 }

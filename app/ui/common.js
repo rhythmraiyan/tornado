@@ -39,6 +39,8 @@ Object.assign(I, {
   browser:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.7 5.4 3.7 8.5s-1.2 5.9-3.7 8.5c-2.5-2.6-3.7-5.4-3.7-8.5S9.5 6.1 12 3.5z"/></svg>',
   copy:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="2.5"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></svg>',
   chevron:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+  key:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="m10.8 12.2 8.7-8.7M16 7l2.5 2.5M14 9l2 2"/></svg>',
+  gauge:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 17a8.5 8.5 0 1 1 15 0"/><path d="m12 13 4-4"/></svg>',
   bolt:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></svg>',
 });
 
@@ -55,7 +57,7 @@ function ago(t){ if(!t) return ""; const d=(Date.now()/1000-t); if(d<60) return 
   if(d<86400) return Math.floor(d/3600)+" h ago"; return new Date(t*1000).toLocaleDateString(undefined,{day:"numeric",month:"short"}); }
 function extOf(n){ const m=/\.([a-z0-9]{1,5})$/i.exec(n||""); return m?m[1].toUpperCase():""; }
 function hostOf(u){ try{ return new URL(u).hostname.replace(/^www\./,""); }catch(e){ return ""; } }
-function isActive(d){ return d.status==="Downloading"||d.status==="Connecting"||d.status==="Finishing"; }
+function isActive(d){ return d.status==="Downloading"||d.status==="Connecting"||d.status==="Finishing"||d.status==="Scanning"; }
 function tileHTML(d){
   const [a,b] = CAT_COLORS[d.category]||CAT_COLORS.Other; const ext = d.kind==="video" ? "" : extOf(d.name);
   return {ext, style:`background:linear-gradient(160deg,${a},${b})`, html: (I[d.category]||I.Other) + (ext?`<span class="ext">${ext}</span>`:"")};

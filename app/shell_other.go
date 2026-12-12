@@ -33,6 +33,7 @@ func (s *otherShell) Run(background bool) {
 }
 func (s *otherShell) ShowMain(string)        {}
 func (s *otherShell) OpenProgress(string)    {}
+func (s *otherShell) OpenConfirm(string)     {}
 func (s *otherShell) CloseProgress(string)   {}
 func (s *otherShell) PickFolder(string) string { return "" }
 func (s *otherShell) OpenPath(p string) bool {
@@ -62,3 +63,4 @@ func killTree(cmd *exec.Cmd) error  { if cmd.Process != nil { return cmd.Process
 func userDownloadsDir() string      { return "" }
 func runUninstall()                 {}
 func fatalBox(msg string)           { fmt.Fprintln(os.Stderr, msg) }
+func scanFile(string) string        { return "" }

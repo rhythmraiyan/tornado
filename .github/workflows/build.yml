@@ -13,6 +13,20 @@ permissions:
   contents: write
 
 jobs:
+  test-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Engine tests (race detector)
+        working-directory: app
+        run: |
+          go mod tidy
+          go test -race -count=1 ./...
+
   windows:
     runs-on: windows-latest
     steps:
@@ -27,7 +41,7 @@ jobs:
         id: v
         shell: pwsh
         run: |
-          $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "2.0.2-dev.${{ github.run_number }}" }
+          $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "2.1.0-dev.${{ github.run_number }}" }
           "version=$v" >> $env:GITHUB_OUTPUT
 
       - name: Vet
@@ -36,6 +50,11 @@ jobs:
         run: |
           cd app; go mod tidy; go vet -unsafeptr=false ./... ; if ($LASTEXITCODE) { exit 1 }; cd ..
           cd setup; New-Item payload.zip -ItemType File -Force | Out-Null; go mod tidy; go vet -unsafeptr=false ./...
+
+      - name: Engine tests (Windows, incl. DPAPI secret storage)
+        shell: pwsh
+        run: |
+          cd app; go test -count=1 ./... ; if ($LASTEXITCODE) { exit 1 }
 
       - name: Build installer
         shell: pwsh

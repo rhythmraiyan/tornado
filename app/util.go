@@ -1,6 +1,7 @@
 package main
 
 import (
+	"time"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -18,7 +19,7 @@ import (
 )
 
 // AppVersion is set at build time: -ldflags "-X main.AppVersion=x.y.z"
-var AppVersion = "2.0.2-dev"
+var AppVersion = "2.1.0-dev"
 
 const (
 	AppName    = "Tornado"
@@ -288,6 +289,10 @@ func FriendlyError(err error) string {
 	return s
 }
 
-type HTTPStatusError struct{ Code int }
+type HTTPStatusError struct {
+	Code       int
+	Auth       string        // WWW-Authenticate value on 401
+	RetryAfter time.Duration // from Retry-After on 429/503
+}
 
 func (e *HTTPStatusError) Error() string { return fmt.Sprintf("HTTP %d", e.Code) }

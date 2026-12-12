@@ -12,7 +12,12 @@ Multi-connection downloads, pause and resume, videos from 1,800+ sites, and a br
 - **Pause and resume**, even after a reboot, when the server supports it. Automatic retries when it doesn't.
 - **Videos** from YouTube, Facebook, Instagram, TikTok, X, Vimeo, HLS/DASH streams and [1,800+ sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md), powered by yt-dlp with bundled Deno and FFmpeg.
 - **Browser extension** (Chrome, Edge, Brave, Firefox): catches downloads, adds a floating *Download video* button on any page, detects streams, and offers right-click *Download all links*.
+- **Download File Info dialog** for browser downloads: rename, pick a folder, start now or later, with duplicate warnings.
 - **Progress window per download** with a live part map, plus a *Download complete* window.
+- **Polite and resilient**: honours `Retry-After` on 429/503, retries dropped connections, per-download and global speed limits that add up exactly across connections.
+- **Password-protected downloads**: asks for a username and password on HTTP 401.
+- **Secure by default**: cookies and passwords are encrypted with Windows DPAPI and wiped when a download finishes; optional Microsoft Defender scan of every finished file.
+- **Auto-updates** for Tornado (from GitHub Releases, silent reinstall) and a daily video-engine update.
 - **Queue, scheduler, and "when done: sleep / shut down / quit".**
 - **Refresh expired links** without losing progress: paste a new link, or let Tornado catch it from the browser.
 - Link grabber, clipboard watcher, speed limit, proxy (system / HTTP / SOCKS5), category folders, SHA-256 checksums.
@@ -41,7 +46,13 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 # -> dist\Tornado-Setup-<version>.exe
 ```
 
-Use `-SkipTools` for a fast build without yt-dlp, Deno and FFmpeg. Every push is built and smoke-tested on Windows by GitHub Actions, and tags `v*` publish a release.
+Use `-SkipTools` for a fast build without yt-dlp, Deno and FFmpeg.
+
+Every push runs the engine test suite (Linux with the race detector, and Windows), builds the installer on Windows and smoke-tests the app. Publishing a GitHub Release builds and attaches the installer automatically.
+
+```powershell
+cd app; go test ./...   # 14 engine tests: multi-connection, resume after restart, 429 backoff, HTTP login, speed limits, encrypted secrets…
+```
 
 The download engine also builds on Linux/macOS for development (`cd app && go run .` serves the UI at `http://127.0.0.1:47321`).
 

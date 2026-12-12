@@ -17,6 +17,7 @@ type Shell interface {
 	Run(background bool)
 	ShowMain(view string)
 	OpenProgress(id string)
+	OpenConfirm(id string)
 	CloseProgress(id string)
 	PickFolder(current string) string
 	OpenPath(p string) bool

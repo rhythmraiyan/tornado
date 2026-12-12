@@ -218,17 +218,30 @@ func (s *winShell) ShowMain(view string) {
 }
 
 func (s *winShell) OpenProgress(id string) {
+	s.openPopup(id, "/progress?id="+id, 500, 360, false)
+}
+
+// OpenConfirm shows the "Download File Info" dialog for a download caught from the browser.
+func (s *winShell) OpenConfirm(id string) {
+	s.openPopup("c:"+id, "/confirm?id="+id, 560, 440, true)
+}
+
+// openPopup opens (or focuses) a small WebView window on its own UI thread.
+// center=false places it in the bottom-right corner like IDM's progress dialogs.
+func (s *winShell) openPopup(key, path string, W, H int, center bool) {
 	s.mu.Lock()
-	if p, ok := s.popups[id]; ok {
+	if p, ok := s.popups[key]; ok {
 		s.mu.Unlock()
-		p.wv.Dispatch(func() {
-			pShowWindow.Call(p.hwnd, 5)
-			pSetForeground.Call(p.hwnd)
-			p.wv.Eval("window.tornadoRefresh && tornadoRefresh()")
-		})
+		if p != nil {
+			p.wv.Dispatch(func() {
+				pShowWindow.Call(p.hwnd, 5)
+				pSetForeground.Call(p.hwnd)
+				p.wv.Eval("window.tornadoRefresh && tornadoRefresh()")
+			})
+		}
 		return
 	}
-	s.popups[id] = nil // reserve
+	s.popups[key] = nil // reserve
 	n := len(s.popups)
 	s.mu.Unlock()
 	go func() {
@@ -236,48 +249,54 @@ func (s *winShell) OpenProgress(id string) {
 		defer runtime.UnlockOSThread()
 		defer func() {
 			if r := recover(); r != nil {
-				fmt.Fprintln(os.Stderr, "progress window panic:", r)
+				fmt.Fprintln(os.Stderr, "popup window panic:", r)
 				s.mu.Lock()
-				delete(s.popups, id)
+				delete(s.popups, key)
 				s.mu.Unlock()
 			}
 		}()
 		pCoInitializeEx.Call(0, 0x2) // WebView2 needs COM on this thread
 		var rc rect
 		pSystemParametersInf.Call(0x0030, 0, uintptr(unsafe.Pointer(&rc)), 0)
-		const W, H = 500, 360
 		off := int32((n - 1) % 6 * 28)
+		exStyle := uintptr(0)
+		if center {
+			exStyle = 0x00000008 // WS_EX_TOPMOST: appear above the browser like IDM
+		}
 		wv := webview2.NewWithOptions(webview2.WebViewOptions{
 			DataPath: webviewDataDir(),
 			WindowOptions: webview2.WindowOptions{
-				Title: "Tornado", Width: W, Height: H, IconId: 1, Hidden: true,
-				Style:  0x00C00000 | 0x00080000 | 0x00020000, // caption | sysmenu | minimize
-				UsePos: true, X: int(rc.R - W - 24 - off), Y: int(rc.B - H - 24 - off),
+				Title: "Tornado", Width: uint(W), Height: uint(H), IconId: 1, Hidden: true,
+				Style:   0x00C00000 | 0x00080000 | 0x00020000, // caption | sysmenu | minimize
+				ExStyle: exStyle,
+				UsePos:  true, X: int(rc.R) - W - 24 - int(off), Y: int(rc.B) - H - 24 - int(off),
 			},
 		})
 		if wv == nil {
 			s.mu.Lock()
-			delete(s.popups, id)
+			delete(s.popups, key)
 			s.mu.Unlock()
 			return
 		}
 		hwnd := uintptr(wv.Window())
 		styleWindow(hwnd)
 		sc := dpiScale(hwnd)
-		if sc != 1 {
-			pSetWindowPos.Call(hwnd, 0, uintptr(int32(float64(rc.R)-W*sc-24-float64(off))), uintptr(int32(float64(rc.B)-H*sc-24-float64(off))),
-				uintptr(W*sc), uintptr(H*sc), 0x0004)
+		w, h := int32(float64(W)*sc), int32(float64(H)*sc)
+		x, y := rc.R-w-24-off, rc.B-h-24-off
+		if center {
+			x, y = rc.L+(rc.R-rc.L-w)/2, rc.T+(rc.B-rc.T-h)/2
 		}
+		pSetWindowPos.Call(hwnd, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0x0004)
 		s.mu.Lock()
-		s.popups[id] = &popup{wv: wv, hwnd: hwnd}
+		s.popups[key] = &popup{wv: wv, hwnd: hwnd}
 		s.mu.Unlock()
 		webview2.SetCloseHandler(wv, func() bool {
 			s.mu.Lock()
-			delete(s.popups, id)
+			delete(s.popups, key)
 			s.mu.Unlock()
 			return true
 		})
-		wv.Navigate(fmt.Sprintf("http://127.0.0.1:%d/progress?id=%s", BridgePort, id))
+		wv.Navigate(fmt.Sprintf("http://127.0.0.1:%d%s", BridgePort, path))
 		pShowWindow.Call(hwnd, 5)
 		pSetForeground.Call(hwnd)
 		wv.Run()
@@ -570,6 +589,38 @@ func systemProxy() string {
 		srv = "http://" + srv
 	}
 	return srv
+}
+
+// scanFile asks Microsoft Defender to scan one file. Returns "clean", "threat" or "" (not available).
+func scanFile(path string) string {
+	exe := filepath.Join(os.Getenv("ProgramFiles"), "Windows Defender", "MpCmdRun.exe")
+	if !exists(exe) {
+		return ""
+	}
+	cmd := exec.Command(exe, "-Scan", "-ScanType", "3", "-File", path, "-DisableRemediation")
+	hideWindow(cmd)
+	done := make(chan error, 1)
+	if err := cmd.Start(); err != nil {
+		return ""
+	}
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err := <-done:
+		if err == nil {
+			return "clean"
+		}
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 2 {
+			// threat found: let Defender remove it, then report
+			rm := exec.Command(exe, "-Scan", "-ScanType", "3", "-File", path)
+			hideWindow(rm)
+			_ = rm.Run()
+			return "threat"
+		}
+		return ""
+	case <-time.After(3 * time.Minute):
+		_ = cmd.Process.Kill()
+		return ""
+	}
 }
 
 func hideWindow(cmd *exec.Cmd) {

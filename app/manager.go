@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"crypto/sha256"
 	"encoding/hex"
@@ -47,6 +48,9 @@ type Settings struct {
 	Schedule           Scheduler `json:"schedule"`
 	SchedulerAfter     string    `json:"scheduler_after"` // what to do after a scheduled run
 	CookiesFromBrowser string    `json:"cookies_from_browser"` // "" | firefox | edge | chrome | brave (opt-in)
+	AskBeforeDownload  bool      `json:"ask_before_download"`  // show the File Info dialog for browser downloads
+	ScanDownloads      bool      `json:"scan_downloads"`       // Microsoft Defender scan after download
+	AutoUpdate         bool      `json:"auto_update"`          // check GitHub for new versions; update yt-dlp daily
 }
 
 func defaultSettings() Settings {
@@ -63,6 +67,7 @@ func defaultSettings() Settings {
 		StartWithWindows: true, CloseToTray: true, ShowProgress: true, ShowComplete: true, Sounds: true,
 		CatchTypes: strings.Join(types, " "), ExcludedSites: "", ProxyMode: "system", AfterAll: "nothing",
 		Schedule: Scheduler{StartAt: "02:00", StopAt: "07:00"}, SchedulerAfter: "nothing",
+		AskBeforeDownload: true, ScanDownloads: isWindows, AutoUpdate: true,
 	}
 }
 
@@ -171,7 +176,9 @@ type Manager struct {
 
 func NewManager(stateFile string, sh Shell) *Manager {
 	m := &Manager{stateFile: stateFile, shell: sh, seenDone: map[string]bool{}, seenErr: map[string]bool{}, schedFired: map[string]string{}}
+	settingsMu.Lock()
 	settingsV = defaultSettings()
+	settingsMu.Unlock()
 	m.load()
 	for _, it := range m.items {
 		if it.Status == "Completed" {
@@ -197,30 +204,41 @@ func (m *Manager) load() {
 	}
 	st := stateFileT{Settings: defaultSettings()}
 	if json.Unmarshal(b, &st) != nil {
+		// keep the damaged file for recovery instead of overwriting it on the next save
+		_ = os.WriteFile(m.stateFile+".corrupt", b, 0o644)
 		return
 	}
+	if st.Settings.Connections < 1 {
+		st.Settings.Connections = 8
+	}
+	if st.Settings.MaxActive < 1 {
+		st.Settings.MaxActive = 3
+	}
+	st.Settings.AfterAll = "nothing"
+	settingsMu.Lock()
 	settingsV = st.Settings
-	if settingsV.Connections < 1 {
-		settingsV.Connections = 8
-	}
-	if settingsV.MaxActive < 1 {
-		settingsV.MaxActive = 3
-	}
-	settingsV.AfterAll = "nothing"
+	settingsMu.Unlock()
 	for _, it := range st.Downloads {
 		if it == nil {
 			continue
 		}
 		it.mgr = m
+		it.restoreAfterLoad()
 		switch it.Status {
-		case "Downloading", "Connecting", "Finishing":
+		case "Downloading", "Connecting", "Finishing", "Scanning":
 			it.Status = "Paused"
 		}
 		m.items = append(m.items, it)
 	}
 }
 
+var saveMu sync.Mutex
+
+// Save writes the state atomically. Saves are serialised so two writers can never
+// interleave and leave a torn file behind.
 func (m *Manager) Save() {
+	saveMu.Lock()
+	defer saveMu.Unlock()
 	m.mu.Lock()
 	items := append([]*Item(nil), m.items...)
 	m.mu.Unlock()
@@ -229,6 +247,7 @@ func (m *Manager) Save() {
 	raw := make([]json.RawMessage, 0, len(items))
 	for _, it := range items {
 		it.lock()
+		it.prepareForSaveLocked()
 		b, err := json.Marshal(it)
 		it.unlock()
 		if err == nil {
@@ -243,9 +262,19 @@ func (m *Manager) Save() {
 	if err != nil {
 		return
 	}
-	tmp := m.stateFile + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
-		_ = os.Rename(tmp, m.stateFile)
+	f, err := os.CreateTemp(filepath.Dir(m.stateFile), "state-*.tmp")
+	if err != nil {
+		return
+	}
+	_, werr := f.Write(b)
+	serr := f.Sync()
+	cerr := f.Close()
+	if werr != nil || serr != nil || cerr != nil {
+		_ = os.Remove(f.Name())
+		return
+	}
+	if err := os.Rename(f.Name(), m.stateFile); err != nil {
+		_ = os.Remove(f.Name())
 	}
 }
 
@@ -313,9 +342,10 @@ func (m *Manager) push(kind, text, id string) {
 
 type AddOptions struct {
 	URL, Folder, Filename, Quality, PageURL string
-	Connections                             int
+	Connections, SpeedLimitKB               int
 	Headers                                 map[string]string
 	Video, Paused, FromBrowser, ShowWindow  bool
+	Pending                                 bool // wait for the File Info dialog
 }
 
 func (m *Manager) Add(o AddOptions) *Item {
@@ -324,7 +354,10 @@ func (m *Manager) Add(o AddOptions) *Item {
 	if conns <= 0 {
 		conns = s.Connections
 	}
-	it := &Item{ID: newID(), URL: strings.TrimSpace(o.URL), Size: -1, Connections: conns, Headers: o.Headers,
+	if o.Headers == nil {
+		o.Headers = map[string]string{}
+	}
+	it := &Item{ID: newID(), URL: strings.TrimSpace(o.URL), Size: -1, Connections: conns, Headers: o.Headers, SpeedLimitKB: o.SpeedLimitKB,
 		Added: time.Now().Unix(), Status: "Queued", mgr: m, Filename: o.Filename, PageURL: o.PageURL,
 		FromBrowser: o.FromBrowser, ShowWindow: o.ShowWindow}
 	base := o.Folder
@@ -357,6 +390,9 @@ func (m *Manager) Add(o AddOptions) *Item {
 	if o.Paused {
 		it.Status = "Paused"
 	}
+	if o.Pending {
+		it.Status = "Pending"
+	}
 	m.mu.Lock()
 	m.items = append(m.items, it)
 	m.mu.Unlock()
@@ -384,7 +420,7 @@ func (m *Manager) Items() []*Item {
 
 func (m *Manager) Resume(it *Item) {
 	it.lock()
-	if it.Status == "Paused" || it.Status == "Error" {
+	if it.Status == "Paused" || it.Status == "Error" || it.Status == "Pending" {
 		it.Status = "Queued"
 	}
 	it.unlock()
@@ -498,6 +534,108 @@ func (m *Manager) TotalSpeed() float64 {
 	return t
 }
 
+// SetLogin stores HTTP credentials (encrypted at rest) and retries the download.
+func (m *Manager) SetLogin(it *Item, user, pass string) error {
+	if user == "" {
+		return errors.New("Enter a username.")
+	}
+	tok := base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
+	it.lock()
+	if it.Headers == nil {
+		it.Headers = map[string]string{}
+	}
+	it.Headers["Authorization"] = "Basic " + tok
+	it.Status = "Queued"
+	it.Error = ""
+	it.unlock()
+	m.Tick()
+	m.Save()
+	return nil
+}
+
+type ConfirmOptions struct {
+	Filename, Folder string
+	Start            bool
+}
+
+// PreviewInfo probes a pending download for the File Info dialog.
+func (m *Manager) PreviewInfo(it *Item) map[string]any {
+	it.lock()
+	url, kind, probed := it.URL, it.Kind, it.Size >= 0 || it.FinalURL != ""
+	it.unlock()
+	var probeErr string
+	if kind == "file" && !probed {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		p, err := it.probe(ctx, url)
+		cancel()
+		if err == nil {
+			it.lock()
+			it.FinalURL, it.Size, it.Resumable = p.finalURL, p.size, p.resumable
+			if it.Filename == "" {
+				it.Filename = p.filename
+			}
+			it.unlock()
+		} else if isAuthError(err) {
+			probeErr = "This server needs a username and password. You can add them after starting."
+		} else {
+			probeErr = FriendlyError(err)
+		}
+	}
+	it.lock()
+	name := it.DisplayName()
+	folder := it.Folder
+	if it.CategoryBase != "" {
+		folder = filepath.Join(it.CategoryBase, CategoryFor(name))
+	}
+	size, resumable, added := it.Size, it.Resumable, it.Added
+	it.unlock()
+	notice := ""
+	for _, o := range m.Items() {
+		if o == it {
+			continue
+		}
+		o.lock()
+		same := o.URL == url || (o.Filename == name && o.Size == size && size > 0)
+		st, fin := o.Status, o.Finished
+		o.unlock()
+		if same {
+			if st == "Completed" {
+				notice = "You already downloaded this file " + time.Unix(fin, 0).Format("Jan 2, 15:04") + "."
+			} else {
+				notice = "This file is already in your download list."
+			}
+			break
+		}
+	}
+	if notice == "" && exists(filepath.Join(folder, name)) {
+		notice = "A file with this name already exists in that folder. Tornado will add a number to the new one."
+	}
+	_ = added
+	return map[string]any{"name": name, "size": size, "resumable": resumable, "folder": folder,
+		"category": CategoryFor(name), "url": url, "notice": notice, "error": probeErr, "kind": kind}
+}
+
+// Confirm applies the File Info dialog's choices and starts or parks the download.
+func (m *Manager) Confirm(it *Item, o ConfirmOptions) {
+	it.lock()
+	if fn := strings.TrimSpace(o.Filename); fn != "" {
+		it.Filename = SafeFilename(fn)
+	}
+	if o.Folder != "" {
+		it.Folder = o.Folder
+		it.CategoryBase = ""
+	}
+	if o.Start {
+		it.Status = "Queued"
+		it.ShowWindow = true
+	} else {
+		it.Status = "Paused"
+	}
+	it.unlock()
+	m.Tick()
+	m.Save()
+}
+
 // Refresh replaces the address of a download whose link expired.
 // The new link is checked first; nothing changes if it points to a different file.
 func (m *Manager) Refresh(it *Item, newURL string, headers map[string]string) error {
@@ -598,6 +736,10 @@ func (m *Manager) Loop() {
 						m.shell.OpenProgress(id)
 					}
 				}
+				if st == "NeedsLogin" && !m.seenErr[id] {
+					m.seenErr[id] = true
+					m.push("login", name, id)
+				}
 				if st == "Error" && !m.seenErr[id] {
 					m.seenErr[id] = true
 					m.push("error", name, id)
@@ -605,7 +747,7 @@ func (m *Manager) Loop() {
 						m.shell.PlaySound("error")
 					}
 				}
-				if st != "Error" {
+				if st != "Error" && st != "NeedsLogin" {
 					delete(m.seenErr, id)
 				}
 			}
@@ -624,6 +766,7 @@ func (m *Manager) Loop() {
 				m.runAfter(s.SchedulerAfter)
 			}
 			m.scheduler(s)
+			m.maybeCheckUpdates(s)
 			if s.ClipboardMonitor {
 				m.watchClipboard()
 			}
@@ -738,6 +881,8 @@ type ItemView struct {
 	SHA256    string      `json:"sha256"`
 	Quality   string      `json:"quality"`
 	Waiting   bool        `json:"awaitRefresh"`
+	SpeedKB   int         `json:"speedLimitKB"`
+	Scan      string      `json:"scan"`
 }
 
 func (it *Item) View() ItemView {
@@ -746,7 +891,7 @@ func (it *Item) View() ItemView {
 	v := ItemView{ID: it.ID, Kind: it.Kind, Name: it.DisplayName(), URL: it.URL, Status: it.Status, Size: it.Size,
 		Done: it.downloadedLocked(), Error: it.Error, MaxConns: it.Connections, Resumable: it.Resumable || it.Kind == "video",
 		Path: it.Path, Folder: it.Folder, Added: it.Added, Finished: it.Finished, SHA256: it.SHA256, Quality: it.Quality,
-		Waiting: it.awaitRefresh, ETA: -1}
+		Waiting: it.awaitRefresh, ETA: -1, SpeedKB: it.SpeedLimitKB, Scan: it.ScanResult}
 	if it.running {
 		v.Speed = it.speed
 		v.Conns = it.activeConns

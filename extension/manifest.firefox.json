@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Tornado",
-  "version": "2.0.2",
+  "version": "2.1.0",
   "description": "Faster, resumable downloads and one-click video downloads with the Tornado app.",
   "permissions": [
     "downloads",

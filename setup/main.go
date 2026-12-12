@@ -28,7 +28,7 @@ import (
 )
 
 // version is set at build time: -ldflags "-X main.version=x.y.z"
-var version = "2.0.2-dev"
+var version = "2.1.0-dev"
 
 //go:embed payload.zip
 var payload []byte
@@ -388,6 +388,28 @@ func pickFolder(owner uintptr, current string) string {
 	return out
 }
 
+// silentInstall is used by Tornado's auto-updater: same location and choices as before, no UI.
+func silentInstall() {
+	dir := existingDir()
+	if dir == "" {
+		dir = defaultDir()
+	}
+	_, deskErr := os.Stat(filepath.Join(os.Getenv("USERPROFILE"), "Desktop", "Tornado.lnk"))
+	autostart := false
+	if k, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.QUERY_VALUE); err == nil {
+		_, _, e := k.GetStringValue("Tornado")
+		autostart = e == nil
+		k.Close()
+	}
+	err := install(options{Dir: dir, Desktop: deskErr == nil, Autostart: autostart}, func(float64, string) {})
+	logln("silent install result:", err)
+	if err != nil {
+		msgBox("Tornado couldn't update: "+err.Error()+"\n\nDownload the latest version from github.com/rhythmraiyan/tornado/releases.", 0x10)
+		return
+	}
+	launch(dir)
+}
+
 func launch(dir string, args ...string) {
 	exe := filepath.Join(dir, "Tornado.exe")
 	cmd := exec.Command(exe, args...)
@@ -418,7 +440,13 @@ func main() {
 			msgBox(fmt.Sprint("Tornado Setup hit an unexpected error:\n\n", r), 0x10)
 		}
 	}()
-	logln("setup", version, "starting")
+	logln("setup", version, "starting", os.Args[1:])
+	for _, a := range os.Args[1:] {
+		if a == "--silent" {
+			silentInstall()
+			return
+		}
+	}
 	if pDpiCtx.Find() == nil {
 		pDpiCtx.Call(^uintptr(3))
 	}

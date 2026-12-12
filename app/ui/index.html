@@ -110,6 +110,11 @@
       <div class="pref"><div class="t"><div>Show “Download complete” window</div><small>With Open and Show in folder buttons.</small></div><div class="switch" data-key="show_complete"></div></div>
       <div class="pref"><div class="t"><div>Play sounds</div><small>When a download finishes or fails.</small></div><div class="switch" data-key="sounds"></div></div>
       <div class="pref"><div class="t"><div>Watch clipboard for links</div><small>Offers to download when you copy a file or video link.</small></div><div class="switch" data-key="clipboard_monitor"></div></div>
+      <div class="pref"><div class="t"><div>Scan finished downloads with Microsoft Defender</div><small>Blocks files that contain malware.</small></div><div class="switch" data-key="scan_downloads"></div></div>
+    </div>
+    <div class="prefs">
+      <div class="pref"><div class="t"><div>Update automatically</div><small id="setUpd">Checks for new Tornado versions and keeps the video engine current.</small></div><div class="switch" data-key="auto_update"></div></div>
+      <div class="pref"><div class="t"><div>Tornado <span id="setVer2"></span></div><small id="updMsg">&nbsp;</small></div><button class="btn" id="checkUpd" style="padding:0 12px">Check Now</button></div>
     </div>
   </div>
   <div class="tabpane" data-t="downloads">
@@ -125,6 +130,7 @@
   <div class="tabpane" data-t="browser">
     <div class="prefs">
       <div class="pref"><div class="t"><div>Take over browser downloads</div><small>The Tornado extension sends downloads here.</small></div><div class="switch" data-key="browser_integration"></div></div>
+      <div class="pref"><div class="t"><div>Ask before each download</div><small>Shows Download File Info: rename, choose folder, start now or later.</small></div><div class="switch" data-key="ask_before_download"></div></div>
       <div class="pref"><div class="t"><div>Browser extension</div><small>Chrome, Edge, Brave and Firefox.</small></div><button class="btn" id="setExt" style="padding:0 12px">Set Up…</button></div>
     </div>
     <div class="field"><label>File types to catch</label><textarea class="in small" id="setTypes" spellcheck="false"></textarea>
@@ -191,6 +197,16 @@
   <div class="sheet-foot"><button class="btn" id="refCatch" style="margin-right:auto">Open Page &amp; Catch</button><button class="btn" data-close>Cancel</button><button class="btn blue" id="refGo">Use Link</button></div>
 </div></div>
 
+<!-- login sheet -->
+<div class="veil" id="vLogin"><div class="sheet" style="width:420px">
+  <h2>Sign in to download</h2>
+  <p class="lead" id="loginHost"></p>
+  <div class="field"><label>Username</label><input class="in" id="loginUser" autocomplete="username" spellcheck="false"></div>
+  <div class="field"><label>Password</label><input class="in" id="loginPass" type="password" autocomplete="current-password"></div>
+  <div class="hint">Saved encrypted with your Windows account, and deleted when the download finishes.</div>
+  <div class="sheet-foot"><button class="btn" data-close>Cancel</button><button class="btn blue" id="loginGo">Sign In</button></div>
+</div></div>
+
 <!-- remove sheet -->
 <div class="veil" id="vDel"><div class="sheet" style="width:400px">
   <h2>Remove download?</h2>
@@ -231,7 +247,7 @@ function matches(d){
   if(query && !(d.name+" "+d.url).toLowerCase().includes(query)) return false;
   if(filter==="all") return true;
   if(filter==="active") return isActive(d);
-  if(filter==="queued") return d.status==="Queued"||d.status==="Paused";
+  if(filter==="queued") return d.status==="Queued"||d.status==="Paused"||d.status==="Pending";
   if(filter==="completed") return d.status==="Completed";
   if(filter==="error") return d.status==="Error";
   if(filter.startsWith("cat:")) return d.category===filter.slice(4);
@@ -247,6 +263,9 @@ function metaText(d){
     case "Paused": return "Paused" + (d.size>0? `  ·  ${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : "") + (d.size>0 && !d.resumable ? "  ·  will restart":"");
     case "Completed": return [fmtBytes(d.size), ago(d.finished)].filter(Boolean).join("  ·  ");
     case "Error": return d.error || "Something went wrong";
+    case "Pending": return "Waiting for you to confirm" + (d.size>0? "  ·  "+fmtBytes(d.size):"");
+    case "NeedsLogin": return "Needs a username and password";
+    case "Scanning": return "Scanning with Microsoft Defender…";
   } return d.status;
 }
 function buildRow(d){
@@ -267,13 +286,14 @@ function updateRow(r, d){
   const showBar = d.status!=="Completed";
   setIf(r,"bar",`${showBar}|${d.progress}|${d.status}`, () => {
     const b=r.querySelector(".bar"); b.style.display=showBar?"":"none";
-    b.className="bar"+(d.status==="Paused"||d.status==="Queued"?" paused":"")+(d.status==="Error"?" err":"");
+    b.className="bar"+(["Paused","Queued","Pending","NeedsLogin"].includes(d.status)?" paused":"")+(d.status==="Error"?" err":"");
     b.firstChild.style.width=(d.status==="Error"&&!d.progress?100:d.progress)+"%";
   });
-  setIf(r,"acts",d.status+d.awaitRefresh, () => {
+  setIf(r,"acts",d.status+d.awaitRefresh+d.speedLimitKB, () => {
     const a=r.querySelector(".acts"); a.innerHTML="";
     const add=(icon,title,fn,cls="")=>{ const b=el("button","round "+cls,I[icon]); b.title=title; b.onclick=e=>{e.stopPropagation();fn()}; a.append(b); };
     if(isActive(d)) add("pause","Pause",()=>act("pause",{id:d.id}));
+    else if(d.status==="NeedsLogin") add("key","Sign in",()=>openLogin(d.id),"accent");
     else if(d.status==="Error" && d.kind==="file") add("refresh","Refresh link",()=>openRefresh(d.id),"accent");
     else if(d.status!=="Completed") add("play","Resume",()=>act("resume",{id:d.id}),"accent");
     if(d.status==="Completed") add("open","Open",()=>act("open",{id:d.id}),"accent");
@@ -305,7 +325,7 @@ function render(){
 
   const counts = {all:total, active:0, queued:0, completed:0, error:0};
   CATS.forEach(c=>counts["cat:"+c]=0);
-  S.downloads.forEach(d=>{ if(isActive(d))counts.active++; if(d.status==="Queued"||d.status==="Paused")counts.queued++;
+  S.downloads.forEach(d=>{ if(isActive(d))counts.active++; if(d.status==="Queued"||d.status==="Paused"||d.status==="Pending")counts.queued++;
     if(d.status==="Completed")counts.completed++; if(d.status==="Error")counts.error++; counts["cat:"+d.category]++; });
   $$(".nav[data-f]").forEach(b=>{ const k=b.dataset.f; b.classList.toggle("on",k===filter);
     b.querySelector(".count").textContent = counts[k]||""; if(k.startsWith("cat:")||k==="error") b.style.display = counts[k]? "":"none"; });
@@ -329,6 +349,16 @@ function renderBanners(){
     const n = el("div","banner", I.moon+`<span class="grow">${label} when all downloads finish.</span>`);
     const c = el("button","", "Cancel"); c.onclick = () => saveSet({after_all:"nothing"}); n.append(c); b.append(n);
   }
+  const u = S.update;
+  if(u && (u.state==="downloading"||u.state==="installing"||u.state==="error")){
+    const msg = u.state==="error" ? `Update failed: ${u.error}` : u.state==="installing" ? `Installing Tornado ${u.version}… Tornado will restart.` : `Downloading Tornado ${u.version}… ${Math.floor(u.progress)}%`;
+    const n = el("div","banner", I.bolt+`<span class="grow"></span>`); n.querySelector(".grow").textContent = msg;
+    if(u.state==="error"){ const c=el("button","","Retry"); c.onclick=()=>act("installUpdate"); n.append(c); }
+    b.append(n);
+  } else if(u && u.state==="available"){
+    const n = el("div","banner", I.bolt+`<span class="grow"></span>`); n.querySelector(".grow").textContent = `Tornado ${u.version} is available.`;
+    const c=el("button","","Update now"); c.onclick=()=>act("installUpdate"); n.append(c); b.append(n);
+  }
   if(S.downloads.some(d=>d.awaitRefresh)){
     const n = el("div","banner", I.refresh+`<span class="grow">Waiting for a fresh link — start the same download again in your browser.</span>`);
     const c = el("button","", "Stop waiting"); c.onclick = () => S.downloads.filter(d=>d.awaitRefresh).forEach(d=>act("cancelRefresh",{id:d.id})); n.append(c); b.append(n);
@@ -349,9 +379,10 @@ function renderInspector(){
     ["Added", ago(d.added)],
     ["Location", d.path || d.folder],
     ...(d.sha256? [["SHA-256", d.sha256]] : []),
+    ...(d.scan==="clean"? [["Defender scan", "No threats found"]] : []),
   ];
   const segHTML = segs.map(([a,b,p])=>`<div class="s" style="left:${a*100}%;width:${(b-a)*100}%"><i style="width:${b>a?Math.min(100,(p-a)/(b-a)*100):0}%"></i></div>`).join("");
-  const sig = JSON.stringify([d.id,d.status,Math.round(d.progress*10),d.conns,Math.round(d.speed/1e4),d.sha256,d.name,d.error,segs.length,d.awaitRefresh]);
+  const sig = JSON.stringify([d.id,d.status,Math.round(d.progress*10),d.conns,Math.round(d.speed/1e4),d.sha256,d.name,d.error,segs.length,d.awaitRefresh,d.speedLimitKB,d.scan]);
   if(box._sig===sig) return; box._sig = sig;
   $("#inspIn").innerHTML = `
     <div class="insp-top"><button class="round" id="iClose">${I.x}</button></div>
@@ -362,14 +393,20 @@ function renderInspector(){
       <div class="segs-cap"><span>${segs.length>1? segs.length+" parts":"Single stream"}</span><span>${fmtBytes(d.done)} / ${fmtBytes(d.size)}</span></div>`}
     <div class="facts">${facts.map(()=>`<div class="fact"><span></span><b></b></div>`).join("")}</div>
     <div class="url-box"></div>
+    ${d.status!=="Completed" && d.kind==="file" ? `<div class="facts" style="margin-top:14px"><div class="fact"><span>Speed limit</span>
+      <b><input class="mini" id="iLimit" type="number" min="0" step="100" style="width:88px" value="${d.speedLimitKB||0}"> KB/s</b></div></div>
+      <div class="hint">0 = no limit for this download.</div>` : ""}
     <div class="insp-acts" id="iActs"></div>`;
   $("#inspIn h3").textContent = d.name;
   $("#inspIn .url-box").textContent = d.url;
   [...$("#inspIn .facts").children].forEach((f,i)=>{ f.querySelector("span").textContent=facts[i][0]; const b=f.querySelector("b"); b.textContent=facts[i][1]; b.title=facts[i][1]; });
   if(d.status==="Error"){ const e=el("div","hint"); e.style.color="var(--red)"; e.textContent=d.error; $("#inspIn .facts").after(e); }
   $("#iClose").onclick = () => { selected=null; render(); };
+  if($("#iLimit")) $("#iLimit").onchange = e => act("speedLimit",{id:d.id, kb:Math.max(0,parseInt(e.target.value||"0",10)||0)});
   const A = $("#iActs"), add=(cls,icon,label,fn)=>{ const b=el("button","btn "+cls,I[icon]+label); b.onclick=fn; A.append(b); };
   if(d.status==="Completed") add("blue wide","open","Open",()=>act("open",{id:d.id}));
+  else if(d.status==="NeedsLogin") add("blue wide","key","Sign In…",()=>openLogin(d.id));
+  else if(d.status==="Pending") add("blue wide","play","Start Download",()=>act("resume",{id:d.id}));
   else if(isActive(d)) add("wide","pause","Pause",()=>act("pause",{id:d.id}));
   else add("blue wide","play","Resume",()=>act("resume",{id:d.id}));
   add("","reveal","Show",()=>act("reveal",{id:d.id}));
@@ -398,6 +435,8 @@ function handleEvents(st){
   for(const e of st.events||[]){
     if(e.type==="done" && !st.settings.show_complete) toast({icon:"check",color:"var(--green)",title:"Download complete",sub:e.text,goLabel:"Open",go:()=>act("open",{id:e.id})});
     else if(e.type==="error") toast({icon:"err",color:"var(--red)",title:"Download failed",sub:e.text,goLabel:"Retry",go:()=>act("resume",{id:e.id})});
+    else if(e.type==="login") toast({icon:"key",color:"var(--orange)",title:"Sign-in needed",sub:e.text,goLabel:"Sign In",go:()=>openLogin(e.id)});
+    else if(e.type==="update") toast({icon:"bolt",color:"var(--accent)",title:`Tornado ${e.text} is available`,goLabel:"Update",go:()=>act("installUpdate"),sticky:true,key:"upd"});
     else if(e.type==="refreshed") toast({icon:"refresh",color:"var(--green)",title:"Link refreshed — continuing",sub:e.text});
     else if(e.type==="sched") toast({icon:"calendar",color:"var(--accent)",title:e.text});
     else if(e.type==="after") toast({icon:"moon",color:"var(--accent)",title:{exit:"Quitting Tornado…",sleep:"Going to sleep…",shutdown:"Shutting down in 1 minute…"}[e.text]||e.text});
@@ -470,7 +509,7 @@ function openSettings(tab){
   $("#setTypes").value = s.catch_types||""; $("#setSites").value = s.excluded_sites||"";
   $("#setProxyURL").value = s.proxy_url||""; syncProxy();
   $("#setEngine").textContent = S.videoAvailable ? ("yt-dlp" + (S.ffmpeg? " · FFmpeg":"") + " — ready") : "Not installed";
-  $("#setVer").textContent = "Tornado " + S.version;
+  $("#setVer").textContent = "Tornado " + S.version; $("#setVer2").textContent = S.version;
   setTab(tab||"general"); openSheet("#vSet");
 }
 function setTab(t){ $$("#setTabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t)); $$("#vSet .tabpane").forEach(p=>p.classList.toggle("on",p.dataset.t===t)); }
@@ -491,6 +530,13 @@ $("#setExt").onclick = () => openBrowserSetup();
 function syncProxy(){ const m=S.settings.proxy_mode||"system"; $$("#setProxy button").forEach(b=>b.classList.toggle("on",b.dataset.p===m)); $("#proxyField").style.display = m==="manual"?"":"none"; }
 $("#setProxy").onclick = e => { const b=e.target.closest("button"); if(b){ saveSet({proxy_mode:b.dataset.p}); syncProxy(); } };
 $("#setProxyURL").onchange = e => saveSet({proxy_url:e.target.value.trim()});
+$("#checkUpd").onclick = async () => {
+  $("#updMsg").textContent = "Checking…";
+  const r = await act("checkUpdate");
+  if(!r.ok) $("#updMsg").textContent = r.error;
+  else if(r.upToDate) $("#updMsg").textContent = "You're up to date.";
+  else { $("#updMsg").textContent = `Version ${r.update.version} is available.`; toast({icon:"bolt",color:"var(--accent)",title:`Tornado ${r.update.version} is available`,goLabel:"Update",go:()=>act("installUpdate"),sticky:true,key:"upd"}); }
+};
 $("#setUpdate").onclick = async () => {
   const b=$("#setUpdate"); b.disabled=true; b.textContent="Updating…";
   const r = await act("updateVideo"); b.disabled=false; b.textContent="Update";
@@ -564,6 +610,14 @@ $("#refGo").onclick = async () => {
 };
 $("#refCatch").onclick = async () => { const r = await act("refresh",{id:refId}); closeSheet($("#vRef"));
   if(!r.page) toast({icon:"refresh",color:"var(--accent)",title:"Waiting for the new link",sub:"Start the same download again in your browser.",sticky:true}); };
+
+/* login */
+let loginId = null;
+function openLogin(id){ const d=byId(id); if(!d) return; loginId=id; $("#loginHost").textContent = `${hostOf(d.url)} asks for a username and password for ${d.name}.`;
+  $("#loginUser").value=""; $("#loginPass").value=""; openSheet("#vLogin"); setTimeout(()=>$("#loginUser").focus(),60); }
+$("#loginGo").onclick = async () => { const r = await act("login",{id:loginId,user:$("#loginUser").value.trim(),pass:$("#loginPass").value});
+  $("#loginPass").value=""; if(r.ok) closeSheet($("#vLogin")); };
+$("#loginPass").addEventListener("keydown", e => { if(e.key==="Enter") $("#loginGo").click(); });
 
 /* remove */
 let delId = null;

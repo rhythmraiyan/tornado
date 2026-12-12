@@ -3,7 +3,7 @@
   Requirements: Go 1.24+ (https://go.dev/dl). Nothing else.
   Usage:  powershell -ExecutionPolicy Bypass -File scripts\build.ps1 [-Version 2.0.2] [-SkipTools]
 #>
-param([string]$Version = "2.0.2", [switch]$SkipTools)
+param([string]$Version = "2.1.0", [switch]$SkipTools)
 $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $PSScriptRoot
 $Dist = Join-Path $Root "dist"

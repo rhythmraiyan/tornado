@@ -1,0 +1,109 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Download File Info</title>
+<link rel="stylesheet" href="/static/base.css">
+<style>
+body{background:var(--surface-2);overflow:hidden}
+.wrap{padding:22px 24px 18px;height:100vh;display:flex;flex-direction:column}
+.top{display:flex;gap:14px;align-items:center}
+.top .tile{width:52px;height:52px;border-radius:13px;flex:none}
+.top .tile svg{width:24px;height:24px}
+.ttl{min-width:0;flex:1}
+.ttl small{display:block;color:var(--text-2);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ttl b{display:block;font-family:var(--font-display);font-size:17px;font-weight:600;letter-spacing:-.015em;margin-bottom:2px}
+.field{margin-top:16px}
+.field label{display:block;font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:6px}
+.name-row{display:flex;gap:8px;align-items:center}
+.name-row .in{flex:1}
+.meta{display:flex;gap:18px;margin-top:14px;font-size:12.5px;color:var(--text-2);font-variant-numeric:tabular-nums}
+.meta b{color:var(--text);font-weight:500}
+.notice{margin-top:14px;padding:10px 12px;border-radius:10px;background:rgba(255,159,10,.12);color:var(--text);font-size:12.5px;line-height:1.45;display:none}
+.notice.err{background:rgba(229,55,43,.10)}
+.foot{margin-top:auto;display:flex;align-items:center;gap:8px;padding-top:14px}
+.foot .btn{height:34px;padding:0 16px}
+.dont{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);cursor:pointer;margin-right:auto}
+.dont .chk{width:16px;height:16px}
+.skeleton{display:inline-block;width:60px;height:10px;border-radius:5px;background:var(--accent-track);animation:pulse 1.2s ease-in-out infinite}
+@keyframes pulse{50%{opacity:.4}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><div class="tile" id="tile"></div>
+    <div class="ttl"><b>Download File Info</b><small id="src"></small></div></div>
+
+  <div class="field"><label>Save as</label>
+    <div class="name-row"><input class="in" id="name" spellcheck="false"></div></div>
+
+  <div class="field"><label>Save to</label>
+    <div class="row2"><div class="folder"><span id="icFolder"></span><span id="folder"></span><em id="folderNote"></em></div>
+    <button class="btn" id="pick" style="padding:0 14px">Change…</button></div></div>
+
+  <div class="meta">
+    <span>Size <b id="size"><span class="skeleton"></span></b></span>
+    <span>Resume <b id="resume"><span class="skeleton"></span></b></span>
+    <span>Type <b id="cat">—</b></span>
+  </div>
+  <div class="notice" id="notice"></div>
+
+  <div class="foot">
+    <label class="dont" id="dont"><span class="chk" id="dontChk"></span>Don't ask again</label>
+    <button class="btn" id="cancel">Cancel</button>
+    <button class="btn" id="later">Download Later</button>
+    <button class="btn blue" id="start">Start Download</button>
+  </div>
+</div>
+<script>const TOKEN = "__TOKEN__";</script>
+<script src="/static/common.js"></script>
+<script>
+const ID = new URLSearchParams(location.search).get("id");
+let info = null, folder = null, dontAsk = false, touched = false;
+$("#icFolder").innerHTML = I.folder; $("#dontChk").innerHTML = I.check;
+
+function paint(){
+  const d = {kind:"file", name: $("#name").value || info.name, category: info.category};
+  const t = tileHTML(d), tile = $("#tile");
+  tile.innerHTML = t.html; tile.style.cssText = t.style; tile.className = "tile" + (t.ext ? " has-ext" : "");
+}
+async function load(){
+  let r;
+  try { r = await api("/api/preview?id=" + encodeURIComponent(ID)); } catch(e) { return; }
+  if (r.gone) { act("closeConfirm", {id: ID}); return; }
+  info = r;
+  if (!touched) $("#name").value = r.name;
+  $("#src").textContent = hostOf(r.url) || r.url;
+  $("#folder").textContent = folder || r.folder; $("#folder").title = $("#folder").textContent;
+  $("#size").textContent = r.size > 0 ? fmtBytes(r.size) : "Unknown";
+  $("#resume").textContent = r.resumable ? "Supported" : (r.size > 0 ? "Not supported" : "—");
+  $("#cat").textContent = r.category;
+  const n = $("#notice");
+  if (r.error) { n.textContent = r.error; n.className = "notice err"; n.style.display = "block"; }
+  else if (r.notice) { n.textContent = r.notice; n.className = "notice"; n.style.display = "block"; }
+  else n.style.display = "none";
+  paint();
+  $("#start").focus();
+}
+$("#name").addEventListener("input", () => { touched = true; if (info) paint(); });
+$("#pick").onclick = async () => { const r = await act("pickFolder", {current: folder || (info && info.folder)});
+  if (r.folder) { folder = r.folder; $("#folder").textContent = folder; $("#folderNote").textContent = ""; } };
+$("#dont").onclick = () => { dontAsk = !dontAsk; $("#dontChk").classList.toggle("on", dontAsk); };
+async function go(start){
+  $("#start").disabled = $("#later").disabled = true;
+  const r = await act("confirm", {id: ID, filename: touched ? $("#name").value.trim() : "", folder: folder || "", start, dontAsk});
+  if (!r.ok) { $("#start").disabled = $("#later").disabled = false; const n=$("#notice"); n.textContent=r.error; n.className="notice err"; n.style.display="block"; }
+}
+$("#start").onclick = () => go(true);
+$("#later").onclick = () => go(false);
+$("#cancel").onclick = () => act("cancelPending", {id: ID});
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") act("cancelPending", {id: ID});
+  if (e.key === "Enter" && document.activeElement !== $("#name")) go(true);
+});
+$("#name").addEventListener("keydown", e => { if (e.key === "Enter") go(true); });
+window.tornadoRefresh = load;
+load();
+</script>
+</body>
+</html>
