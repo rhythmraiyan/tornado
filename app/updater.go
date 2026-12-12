@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,6 +23,7 @@ const releasesAPI = "https://api.github.com/repos/rhythmraiyan/tornado/releases/
 type UpdateInfo struct {
 	Version  string  `json:"version"`
 	URL      string  `json:"url"`
+	SumsURL  string  `json:"-"` // SHA256SUMS.txt published with the release
 	Notes    string  `json:"notes"`
 	Page     string  `json:"page"`
 	Progress float64 `json:"progress"` // 0..100 while downloading
@@ -132,6 +135,9 @@ func CheckForUpdate() (*UpdateInfo, error) {
 		if strings.HasPrefix(a.Name, "Tornado-Setup") && strings.HasSuffix(strings.ToLower(a.Name), ".exe") {
 			u.URL = a.URL
 		}
+		if a.Name == "SHA256SUMS.txt" {
+			u.SumsURL = a.URL
+		}
 	}
 	if u.URL == "" {
 		return nil, errors.New("release has no installer")
@@ -163,6 +169,7 @@ func InstallUpdate(sh Shell) {
 	}
 	u.State, u.Progress, u.Error = "downloading", 0, ""
 	url := u.URL
+	sumsURL := u.SumsURL
 	ver := u.Version
 	updMu.Unlock()
 	go func() {
@@ -223,6 +230,12 @@ func InstallUpdate(sh Shell) {
 			fail(errors.New("update download was incomplete"))
 			return
 		}
+		// never run an installer that doesn't match the checksum published with the release
+		if err := verifyInstaller(dst+".part", filepath.Base(url), sumsURL); err != nil {
+			_ = os.Remove(dst + ".part")
+			fail(err)
+			return
+		}
 		_ = os.Remove(dst)
 		if err := os.Rename(dst+".part", dst); err != nil {
 			fail(err)
@@ -244,4 +257,56 @@ func InstallUpdate(sh Shell) {
 		time.Sleep(15 * time.Second)
 		sh.Quit()
 	}()
+}
+
+// verifyInstaller checks a downloaded installer against the release's SHA256SUMS.txt.
+func verifyInstaller(file, name, sumsURL string) error {
+	bad := errors.New("the update failed its safety check (checksum mismatch), so it wasn't installed")
+	if sumsURL == "" {
+		return errors.New("the update has no published checksum, so it wasn't installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", sumsURL, nil)
+	req.Header.Set("User-Agent", "Tornado/"+AppVersion)
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return &HTTPStatusError{Code: resp.StatusCode}
+	}
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+	want := ""
+	for _, line := range strings.Split(string(body), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && strings.TrimPrefix(f[1], "*") == name {
+			want = strings.ToLower(f[0])
+		}
+	}
+	if want == "" {
+		return bad
+	}
+	got, err := fileSHA256(file)
+	if err != nil {
+		return err
+	}
+	if got != want {
+		return bad
+	}
+	return nil
+}
+
+func fileSHA256(p string) (string, error) {
+	f, err := os.Open(p)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }

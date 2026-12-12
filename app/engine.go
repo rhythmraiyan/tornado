@@ -38,6 +38,7 @@ type Segment struct {
 
 	// runtime only
 	cancel  context.CancelFunc
+	owned   bool  // a connection is working on this part
 	evicted bool  // set by monitor when it kills a stalled/slow connection on purpose
 	lastPos int64 // Pos at the previous health check
 	slow    int   // consecutive slow health checks
@@ -184,6 +185,7 @@ func (it *Item) Start() {
 			err = it.runFile(ctx)
 		}
 		if err == nil && ctx.Err() == nil {
+			it.markDownloaded()
 			err = it.scanIfEnabled()
 		}
 		it.lock()
@@ -295,15 +297,31 @@ func (it *Item) request(ctx context.Context, url string, start, end int64) (*htt
 	}
 	if resp.StatusCode >= 400 {
 		he := &HTTPStatusError{Code: resp.StatusCode, Auth: resp.Header.Get("WWW-Authenticate")}
-		if ra := resp.Header.Get("Retry-After"); ra != "" {
-			if secs, err := strconv.Atoi(strings.TrimSpace(ra)); err == nil {
-				he.RetryAfter = time.Duration(secs) * time.Second
-			}
-		}
+		he.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 		resp.Body.Close()
 		return nil, he
 	}
 	return resp, nil
+}
+
+// parseRetryAfter reads Retry-After as seconds or as an HTTP date. 0 = absent or invalid.
+func parseRetryAfter(v string) time.Duration {
+	v = strings.TrimSpace(v)
+	if v == "" {
+		return 0
+	}
+	if secs, err := strconv.Atoi(v); err == nil {
+		if secs < 0 {
+			return 0
+		}
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil {
+		if d := time.Until(t); d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 var contentRangeTotal = regexp.MustCompile(`/(\d+)\s*$`)
@@ -493,10 +511,22 @@ func (it *Item) runSegmented(ctx context.Context, part string) error {
 	var firstErr error
 	var errMu sync.Mutex
 	failures := 0
+	release := func(seg *Segment) {
+		if seg != nil {
+			it.lock()
+			seg.owned = false
+			it.unlock()
+		}
+	}
 	start := func(seg *Segment) {
+		it.lock()
+		seg.owned = true
+		it.unlock()
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			// a part this connection gives up on goes back to the pool for the others
+			defer func() { release(seg) }()
 			for seg != nil && ctx.Err() == nil {
 				if err := it.fetchSegment(ctx, url, f, seg); err != nil {
 					if ctx.Err() == nil {
@@ -512,6 +542,7 @@ func (it *Item) runSegmented(ctx context.Context, part string) error {
 				if ctx.Err() != nil {
 					return
 				}
+				release(seg)
 				seg = it.steal()
 			}
 		}()
@@ -548,10 +579,22 @@ func (it *Item) runSegmented(ctx context.Context, part string) error {
 	return nil
 }
 
-// steal splits the largest unfinished part in half and returns the new half.
+// steal finds work for an idle connection. A part no connection is working on (left over
+// from a pause with more connections, or given up by a failed one) is taken whole;
+// otherwise the largest part in progress is split in half and the new half returned.
 func (it *Item) steal() *Segment {
 	it.lock()
 	defer it.unlock()
+	var orphan *Segment
+	for _, s := range it.Segments {
+		if !s.owned && s.Pos <= s.End && (orphan == nil || s.Pos < orphan.Pos) {
+			orphan = s
+		}
+	}
+	if orphan != nil {
+		orphan.owned = true
+		return orphan
+	}
 	var best *Segment
 	var bestRem int64
 	for _, s := range it.Segments {
@@ -563,7 +606,7 @@ func (it *Item) steal() *Segment {
 		return nil
 	}
 	mid := best.Pos + bestRem/2
-	ns := &Segment{Start: mid, End: best.End, Pos: mid}
+	ns := &Segment{Start: mid, End: best.End, Pos: mid, owned: true}
 	best.End = mid - 1
 	it.Segments = append(it.Segments, ns)
 	return ns
@@ -847,7 +890,7 @@ func (it *Item) checkHealthLocked(stallWindows *int) {
 	}
 	*stallWindows = 0
 	it.note = ""
-	if len(ls) < 3 || it.SpeedLimitKB > 0 || limiter.rate > 0 {
+	if len(ls) < 3 || it.SpeedLimitKB > 0 || limiter.Rate() > 0 {
 		return // too few peers to compare, or the user is limiting speed on purpose
 	}
 	rates := make([]float64, len(ls))
@@ -1004,6 +1047,12 @@ type rateLimiter struct {
 }
 
 var limiter = &rateLimiter{last: time.Now()}
+
+func (l *rateLimiter) Rate() float64 {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.rate
+}
 
 func (l *rateLimiter) SetRate(bps float64) {
 	l.mu.Lock()

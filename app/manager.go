@@ -169,8 +169,10 @@ type Manager struct {
 	clipSuggest map[string]any
 	pendingGrab []map[string]string
 	grabPage    string
-	seenDone    map[string]bool
-	seenErr     map[string]bool
+	annMu       sync.Mutex        // guards seenDone and seenErr
+	seenDone    map[string]bool   // "completed" already announced
+	seenErr     map[string]bool   // error/login already announced
+	tickMu      sync.Mutex        // one Tick at a time, so MaxActive is never exceeded
 	schedFired  map[string]string // "start"/"stop" -> date fired
 	schedRun    bool
 	afterArmed  bool
@@ -331,6 +333,36 @@ func clamp(v, lo, hi int) int {
 	return v
 }
 
+// announceOnce reports whether this is the first time id is announced as kind
+// ("done" or "err"), and records it.
+func (m *Manager) announceOnce(id, kind string) bool {
+	m.annMu.Lock()
+	defer m.annMu.Unlock()
+	seen := m.seenErr
+	if kind == "done" {
+		seen = m.seenDone
+	}
+	if seen[id] {
+		return false
+	}
+	seen[id] = true
+	return true
+}
+
+// forgetAnnounced lets a restarted or removed download be announced again.
+func (m *Manager) forgetAnnounced(id string) {
+	m.annMu.Lock()
+	delete(m.seenDone, id)
+	delete(m.seenErr, id)
+	m.annMu.Unlock()
+}
+
+func (m *Manager) clearAnnouncedError(id string) {
+	m.annMu.Lock()
+	delete(m.seenErr, id)
+	m.annMu.Unlock()
+}
+
 func (m *Manager) push(kind, text, id string) {
 	m.evMu.Lock()
 	m.evSeq++
@@ -462,6 +494,7 @@ func (m *Manager) Remove(it *Item, deleteFile bool) {
 		}
 	}
 	m.shell.CloseProgress(it.ID)
+	m.forgetAnnounced(it.ID)
 	m.Save()
 }
 
@@ -500,6 +533,8 @@ func (m *Manager) ClearCompleted() {
 
 // Tick starts queued downloads while there is room.
 func (m *Manager) Tick() {
+	m.tickMu.Lock()
+	defer m.tickMu.Unlock()
 	max := currentSettings().MaxActive
 	items := m.Items()
 	active := 0
@@ -741,8 +776,7 @@ func (m *Manager) Loop() {
 				}
 				it.unlock()
 				_ = fromB
-				if st == "Completed" && !m.seenDone[id] {
-					m.seenDone[id] = true
+				if st == "Completed" && m.announceOnce(id, "done") {
 					m.push("done", name, id)
 					if s.Sounds {
 						m.shell.PlaySound("done")
@@ -751,22 +785,20 @@ func (m *Manager) Loop() {
 						m.shell.OpenProgress(id)
 					}
 				}
-				if st == "NeedsLogin" && !m.seenErr[id] {
-					m.seenErr[id] = true
+				if st == "NeedsLogin" && m.announceOnce(id, "err") {
 					m.push("login", name, id)
 				}
 				it.lock()
 				willRetry := !it.retryAt.IsZero() && it.autoRetries < maxAutoRetries
 				it.unlock()
-				if st == "Error" && !m.seenErr[id] && !willRetry {
-					m.seenErr[id] = true
+				if st == "Error" && !willRetry && m.announceOnce(id, "err") {
 					m.push("error", name, id)
 					if s.Sounds {
 						m.shell.PlaySound("error")
 					}
 				}
 				if st != "Error" && st != "NeedsLogin" {
-					delete(m.seenErr, id)
+					m.clearAnnouncedError(id)
 				}
 			}
 			m.shell.SetTrayStatus(m.TotalSpeed(), m.countActive())
@@ -864,7 +896,10 @@ func (m *Manager) watchClipboard() {
 		return
 	}
 	for _, it := range m.Items() {
-		if it.URL == txt {
+		it.lock()
+		same := it.URL == txt
+		it.unlock()
+		if same {
 			return
 		}
 	}
@@ -915,14 +950,14 @@ func (it *Item) View() ItemView {
 		v.Speed = it.speed
 		v.Conns = it.activeConns
 		v.Note = it.note
+		if it.Size > 0 && it.speed > 1 && v.Done < it.Size {
+			v.ETA = float64(it.Size-v.Done) / it.speed
+		}
 	} else if it.Status == "Error" && !it.retryAt.IsZero() {
 		if left := time.Until(it.retryAt); left > 0 {
 			v.Note = fmt.Sprintf("Trying again in %s", shortDur(left))
 		} else {
 			v.Note = "Trying again…"
-		}
-		if it.Size > 0 && it.speed > 1 {
-			v.ETA = float64(it.Size-v.Done) / it.speed
 		}
 	}
 	if it.Status == "Completed" {

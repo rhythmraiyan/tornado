@@ -366,7 +366,7 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		ok()
 	case "restart":
 		if it != nil {
-			go func() { it.Reset(); delete(m.seenDone, it.ID); m.Tick() }()
+			go func() { it.Reset(); m.forgetAnnounced(it.ID); m.Tick() }()
 		}
 		ok()
 	case "remove":
