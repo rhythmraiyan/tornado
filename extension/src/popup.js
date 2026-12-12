@@ -17,6 +17,19 @@ async function init() {
   const url = (tab && tab.url) || "";
   let host = ""; try { host = new URL(url).hostname; } catch (e) {}
   const web = /^https?:/i.test(url);
+  if (web && host) {
+    const site = host.replace(/^www\./, "");
+    const off = (st.prefs.offSites || []).some(s => site === s || site.endsWith("." + s));
+    $("#siteRow").style.display = "";
+    $("#siteName").textContent = off ? `Not catching downloads on ${site}` : `Catching downloads on ${site}`;
+    $("#swSite").classList.toggle("on", !off);
+    $("#swSite").onclick = async () => {
+      const on = !$("#swSite").classList.contains("on");
+      $("#swSite").classList.toggle("on", on);
+      $("#siteName").textContent = on ? `Catching downloads on ${site}` : `Not catching downloads on ${site}`;
+      await chrome.runtime.sendMessage({ type: "site", host: site, off: !on });
+    };
+  }
   $("#btnVideo").disabled = !up || !web;
   $("#btnGrab").disabled = !up || !web;
   $("#videoLabel").textContent = VIDEO_SITES.test(host) ? "Download this video" : "Find video on this page";

@@ -41,6 +41,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 .ghost:hover{background:var(--hover)}
 .off{margin-top:12px;padding:12px 14px;border-radius:12px;background:var(--card);box-shadow:0 0 0 .5px var(--hair);color:var(--t2);font-size:12px;line-height:1.5;display:none}
 .off b{color:var(--text);font-weight:600;display:block;margin-bottom:2px}
+.tip{margin:10px 2px 0;color:var(--t2);font-size:11.5px;line-height:1.45}
+.tip b{color:var(--text);font-weight:600}
 .msg{min-height:16px;text-align:center;font-size:12px;margin-top:8px;color:var(--green)}
 </style>
 </head>
@@ -53,7 +55,9 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
   <div class="off" id="off"><b>Tornado isn't running</b>Open Tornado from the Start menu. Until then, downloads go through the browser as usual.</div>
   <div class="card">
     <div class="pref"><div class="t">Catch downloads<small>Send browser downloads to Tornado</small></div><div class="switch" id="swCatch"></div></div>
+    <div class="pref" id="siteRow" style="display:none"><div class="t">On this site<small id="siteName"></small></div><div class="switch" id="swSite"></div></div>
   </div>
+  <div class="tip">Tip: hold <b>Alt</b> while clicking a link to download it with the browser instead. <b>Alt+Shift+D</b> downloads the video on the page.</div>
   <button class="big" id="btnVideo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/></svg><span id="videoLabel">Download video on this page</span></button>
   <div class="row2"><button class="ghost" id="btnGrab">Grab all links</button></div>
   <div id="mediaBox" style="display:none"><div class="sec">FOUND ON THIS PAGE</div><div class="card" id="media"></div></div>

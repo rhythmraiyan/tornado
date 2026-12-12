@@ -1,8 +1,38 @@
 // Tornado browser extension — sends downloads and videos to the Tornado app.
 const API = "http://127.0.0.1:47321";
 const HDR = { "X-Tornado-Ext": "1" };
-const fallback = new Set();            // URLs we deliberately hand back to the browser
+const fallback = new Map();            // URL -> expiry: downloads we deliberately leave to the browser
 const media = new Map();               // tabId -> [{url, type, size, time}]
+
+// The browser stops this service worker after ~30 s of quiet, which used to wipe the list of
+// videos found on each tab. The list is mirrored to session storage (memory only, cleared when
+// the browser closes) and read back when the worker wakes up.
+let mediaLoaded = null;
+function loadMedia() {
+  if (!mediaLoaded) mediaLoaded = chrome.storage.session.get("media").then(r => {
+    for (const [k, v] of Object.entries((r && r.media) || {})) if (!media.has(+k)) media.set(+k, v);
+  }).catch(() => {});
+  return mediaLoaded;
+}
+let mediaSaveTimer = null;
+function saveMedia() {
+  clearTimeout(mediaSaveTimer);
+  mediaSaveTimer = setTimeout(() => chrome.storage.session.set({ media: Object.fromEntries(media) }).catch(() => {}), 300);
+}
+async function mediaFor(tabId) { await loadMedia(); return media.get(tabId) || []; }
+
+function letBrowserHandle(url, ms = 15000) {
+  const now = Date.now();
+  for (const [u, t] of fallback) if (t < now) fallback.delete(u);
+  fallback.set(url, now + ms);
+}
+function takeFallback(...urls) {
+  const now = Date.now();
+  for (const u of urls) {
+    if (u && fallback.has(u)) { const t = fallback.get(u); fallback.delete(u); if (t >= now) return true; }
+  }
+  return false;
+}
 let appCache = { at: 0, info: null };
 
 async function ping(force = false) {
@@ -22,7 +52,7 @@ async function ping(force = false) {
 }
 
 async function prefs() {
-  return chrome.storage.local.get({ catchDownloads: true });
+  return chrome.storage.local.get({ catchDownloads: true, offSites: [] });
 }
 
 async function cookiesFor(url) {
@@ -58,6 +88,9 @@ function flash(text, color) {
 }
 
 const baseName = p => (p || "").split(/[\\/]/).pop();
+// Links like download.php?id=7 or get.aspx name the script, not the file. Their real type comes
+// from the server (MIME type or Content-Disposition), so they must not be judged by "php".
+const SCRIPT_EXT = new Set(["php", "asp", "aspx", "jsp", "jspx", "cgi", "pl", "py", "do", "action", "ashx", "axd", "cfm", "htm", "html", "shtml", "xhtml"]);
 const extOf = s => { const m = /\.([a-z0-9]{1,6})$/i.exec((s || "").split(/[?#]/)[0]); return m ? m[1].toLowerCase() : ""; };
 const MIME_EXT = { "application/pdf": "pdf", "application/zip": "zip", "application/x-zip-compressed": "zip", "video/mp4": "mp4",
   "audio/mpeg": "mp3", "application/x-msdownload": "exe", "application/x-msi": "msi", "application/vnd.rar": "rar",
@@ -74,13 +107,17 @@ function siteExcluded(url, list) {
 chrome.downloads.onCreated.addListener(async (item) => {
   const url = item.finalUrl || item.url || "";
   if (!/^https?:\/\//i.test(url)) return;              // blob:, data:, file: stay in the browser
-  if (fallback.has(url)) { fallback.delete(url); return; }
+  if (takeFallback(url, item.url)) return;            // Alt+click, or handed back after an error
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
-  if (!(await prefs()).catchDownloads) return;
+  const pr = await prefs();
+  if (!pr.catchDownloads) return;
+  if (siteExcluded(url, pr.offSites) || siteExcluded(item.referrer || "", pr.offSites)) return;
   const app = await ping();
   if (!app || !app.enabled) return;                    // app closed: the browser downloads it normally
   if (siteExcluded(url, app.excludedSites) || siteExcluded(item.referrer || "", app.excludedSites)) return;
-  const ext = extOf(item.filename) || extOf(url) || MIME_EXT[(item.mime || "").split(";")[0]] || "";
+  let urlExt = extOf(url);
+  if (SCRIPT_EXT.has(urlExt)) urlExt = "";
+  const ext = extOf(item.filename) || MIME_EXT[(item.mime || "").split(";")[0].trim().toLowerCase()] || urlExt || "";
   if (ext && app.catchTypes && app.catchTypes.length && !app.catchTypes.includes(ext)) return;
   if (!ext && /^text\/|^image\//.test(item.mime || "")) return;
   try {
@@ -90,7 +127,7 @@ chrome.downloads.onCreated.addListener(async (item) => {
   try {
     await sendFile(url, { referrer: item.referrer || "", filename: baseName(item.filename) });
   } catch (e) {
-    fallback.add(url);
+    letBrowserHandle(url);
     chrome.downloads.download({ url });
   }
 });
@@ -99,6 +136,10 @@ chrome.downloads.onCreated.addListener(async (item) => {
 const STREAM_CT = /mpegurl|dash\+xml|^video\/|^audio\/(mp4|mpeg|aac)/i;
 chrome.webRequest.onHeadersReceived.addListener((d) => {
   if (d.tabId < 0 || d.statusCode >= 400) return;
+  loadMedia().then(() => noteMedia(d));
+}, { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other", "object"] }, ["responseHeaders"]);
+
+function noteMedia(d) {
   const u = d.url;
   const ct = ((d.responseHeaders || []).find(h => h.name.toLowerCase() === "content-type") || {}).value || "";
   const len = +(((d.responseHeaders || []).find(h => h.name.toLowerCase() === "content-length") || {}).value || 0);
@@ -117,11 +158,12 @@ chrome.webRequest.onHeadersReceived.addListener((d) => {
   if (type === "HLS stream" && list.some(x => x.type === "HLS stream") && /chunklist|index_\d|_\d+p\.m3u8|\/\d+\/[^/]*\.m3u8/i.test(u)) return;
   list.unshift({ url: u, type, size: len, time: Date.now() });
   media.set(d.tabId, list.slice(0, 15));
+  saveMedia();
   chrome.tabs.sendMessage(d.tabId, { type: "media-found", count: media.get(d.tabId).length }).catch(() => {});
-}, { urls: ["<all_urls>"], types: ["media", "xmlhttprequest", "other", "object"] }, ["responseHeaders"]);
+}
 
-chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) media.delete(tabId); });
-chrome.tabs.onRemoved.addListener(tabId => media.delete(tabId));
+chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.url) loadMedia().then(() => { media.delete(tabId); saveMedia(); }); });
+chrome.tabs.onRemoved.addListener(tabId => loadMedia().then(() => { media.delete(tabId); saveMedia(); }));
 
 const VIDEO_SITES = /(^|\.)(youtube\.com|youtu\.be|youtube-nocookie\.com|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|x\.com|twitter\.com|vimeo\.com|dailymotion\.com|twitch\.tv|reddit\.com|bilibili\.com|soundcloud\.com|streamable\.com|rumble\.com|vk\.com|ok\.ru|linkedin\.com|pinterest\.com)$/i;
 
@@ -133,7 +175,7 @@ async function downloadVideo({ pageUrl, frameUrl, src, title, quality }, tabId) 
   const ref = pageUrl;
   if (VIDEO_SITES.test(host)) return sendVideo(frameUrl || pageUrl, { referrer: ref, pageUrl, quality });
   if (src && /^https?:/i.test(src) && !/\.m3u8|\.mpd/i.test(src)) return sendFile(src, { referrer: ref, filename: title ? title.replace(/[\\/:*?"<>|]/g, "_").slice(0, 120) + "." + (extOf(src) || "mp4") : "" , pageUrl });
-  const found = media.get(tabId) || [];
+  const found = await mediaFor(tabId);
   const stream = found.find(x => x.type === "HLS stream" || x.type === "DASH stream") || found.find(x => x.type === "Video file");
   if (stream) {
     if (stream.type === "Video file") return sendFile(stream.url, { referrer: ref, pageUrl });
@@ -178,7 +220,12 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const ref = (tab && tab.url) || info.pageUrl || "";
   try {
     if (!(await ping(true))) { flash("off", "#8e8e93"); return; }
-    if (info.menuItemId === "t-link") await sendFile(info.linkUrl, { referrer: ref, pageUrl: ref });
+    if (info.menuItemId === "t-link") {
+      // a link to a YouTube/TikTok/… page is a video, not a file: saving it as a file gives you HTML
+      let lh = ""; try { lh = new URL(info.linkUrl).hostname; } catch (e) {}
+      if (VIDEO_SITES.test(lh) || /\.(m3u8|mpd)(\?|$)/i.test(info.linkUrl)) await sendVideo(info.linkUrl, { referrer: ref, pageUrl: ref });
+      else await sendFile(info.linkUrl, { referrer: ref, pageUrl: ref });
+    }
     else if (info.menuItemId === "t-media") {
       if (/^https?:/i.test(info.srcUrl || "")) await sendFile(info.srcUrl, { referrer: ref, pageUrl: ref });
       else await downloadVideo({ pageUrl: ref, frameUrl: info.frameUrl }, tab.id);
@@ -197,14 +244,25 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     const tabId = sender.tab ? sender.tab.id : msg.tabId;
     try {
       if (msg.type === "status") {
-        reply({ app: await ping(true), prefs: await prefs(), media: media.get(msg.tabId) || [] });
+        reply({ app: await ping(true), prefs: await prefs(), media: await mediaFor(msg.tabId) });
+      } else if (msg.type === "bypass") {
+        // Alt+click on a link: this one download stays in the browser
+        if (/^https?:/i.test(msg.url || "")) letBrowserHandle(msg.url);
+        reply({ ok: true });
+      } else if (msg.type === "site") {
+        const pr = await prefs();
+        let list = (pr.offSites || []).filter(Boolean);
+        if (msg.off) list.push(msg.host);
+        else list = list.filter(s => !(msg.host === s || msg.host.endsWith("." + s)));   // also a parent domain
+        await chrome.storage.local.set({ offSites: [...new Set(list)] });
+        reply({ ok: true });
       } else if (msg.type === "app") {
         reply({ app: await ping() });
       } else if (msg.type === "video") {
         await downloadVideo({ ...msg, pageUrl: sender.tab ? sender.tab.url : msg.pageUrl }, tabId);
         reply({ ok: true });
       } else if (msg.type === "media") {
-        const m = (media.get(msg.tabId) || []).find(x => x.url === msg.url);
+        const m = (await mediaFor(msg.tabId)).find(x => x.url === msg.url);
         if (m && m.type.endsWith("file")) await sendFile(m.url, { referrer: msg.pageUrl, pageUrl: msg.pageUrl });
         else await sendVideo(msg.url, { referrer: msg.pageUrl, pageUrl: msg.pageUrl, quality: msg.quality });
         reply({ ok: true });
@@ -224,4 +282,12 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     } catch (e) { reply({ ok: false, error: String(e.message || e) }); }
   })();
   return true;
+});
+
+// ---------------------------------------------------------------- keyboard shortcut (Alt+Shift+D by default)
+if (chrome.commands) chrome.commands.onCommand.addListener(async (cmd, tab) => {
+  if (cmd !== "download-video") return;
+  if (!tab) [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab || !/^https?:/i.test(tab.url || "")) return;
+  try { await downloadVideo({ pageUrl: tab.url }, tab.id); } catch (e) { flash("!", "#ff453a"); }
 });

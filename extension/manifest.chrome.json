@@ -46,5 +46,13 @@
   "background": {
     "service_worker": "background.js"
   },
-  "minimum_chrome_version": "111"
+  "minimum_chrome_version": "111",
+  "commands": {
+    "download-video": {
+      "suggested_key": {
+        "default": "Alt+Shift+D"
+      },
+      "description": "Download the video on this page with Tornado"
+    }
+  }
 }
