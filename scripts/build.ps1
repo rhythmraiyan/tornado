@@ -21,13 +21,20 @@ if ($LASTEXITCODE) { throw "app build failed" }
 Pop-Location
 
 Write-Host "== browser extensions" -ForegroundColor Cyan
+# Browsers only accept 1-4 dot-separated numbers as an extension version, so a dev build
+# like "2.2.0-dev.10" becomes "2.2.0.10"; the full version is kept in version_name (Chrome/Edge).
+$ExtVersion = (([regex]::Matches($Version, '\d+') | Select-Object -First 4 | ForEach-Object { [int]$_.Value }) -join '.')
+if ($ExtVersion -notmatch '^\d+(\.\d+){0,3}$') { throw "can't make an extension version from '$Version'" }
 foreach ($b in @(@{n="chrome-edge"; m="manifest.chrome.json"}, @{n="firefox"; m="manifest.firefox.json"})) {
   $d = "$Stage\extension\$($b.n)"
   New-Item -ItemType Directory -Force "$d\icons" | Out-Null
   Copy-Item "$Root\extension\src\*" $d
   Copy-Item "$Root\extension\icons\*" "$d\icons"
   $m = Get-Content "$Root\extension\$($b.m)" -Raw | ConvertFrom-Json
-  $m.version = $Version
+  $m.version = $ExtVersion
+  if ($b.n -eq "chrome-edge" -and $ExtVersion -ne $Version) {
+    $m | Add-Member -NotePropertyName version_name -NotePropertyValue $Version -Force
+  }
   $m | ConvertTo-Json -Depth 10 | Set-Content -Encoding UTF8 "$d\manifest.json"
 }
 Compress-Archive -Force "$Stage\extension\chrome-edge\*" "$Dist\tornado-extension-chrome-$Version.zip"
