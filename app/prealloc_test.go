@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -40,4 +41,33 @@ func TestWriteAtEndOfBigPartFileIsFast(t *testing.T) {
 		t.Fatalf("writing 1 MB at the end of a 6 GB part file took %v: the file isn't sparse", d)
 	}
 	checkSparseForTest(t, p)
+}
+
+// Servers may answer "bytes=0-" with a plain 200 even though they support ranges.
+// Such downloads used to get one connection and no resume: slow, and any drop meant
+// starting a big file over.
+func TestRangeSupportDetectedWhenServerAnswers200ToFullRange(t *testing.T) {
+	data := randData(4 << 20)
+	fs := &fileServer{data: data, ranges: true, fullFor0: true, perConnBS: 1 << 20}
+	srv := httptest.NewServer(fs)
+	defer srv.Close()
+	m, _ := newTestManager(t)
+	it := m.Add(AddOptions{URL: srv.URL + "/movie.mkv", Connections: 8})
+	time.Sleep(600 * time.Millisecond)
+	v := it.View()
+	if !v.Resumable || v.MaxConns != 8 || len(v.Segments) < 2 {
+		t.Fatalf("expected a resumable multi-part download, got resumable=%v parts=%d", v.Resumable, len(v.Segments))
+	}
+	it.Pause()
+	it.Wait(5 * time.Second)
+	done := it.View().Done
+	m.Resume(it)
+	v = waitDone(t, it, 30*time.Second)
+	if v.Status != "Completed" {
+		t.Fatalf("status %s: %s", v.Status, v.Error)
+	}
+	checkFile(t, v, data)
+	if done == 0 {
+		t.Fatal("nothing was downloaded before the pause")
+	}
 }
