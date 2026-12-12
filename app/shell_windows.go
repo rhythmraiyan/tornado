@@ -245,8 +245,10 @@ func (s *winShell) openPopup(key, path string, W, H int, center bool) {
 	n := len(s.popups)
 	s.mu.Unlock()
 	go func() {
+		// The popup owns this OS thread for its whole life and never unlocks it: when the
+		// goroutine returns, Go ends the thread, which tears down its COM apartment and
+		// any window state cleanly instead of handing a half-dead GUI thread to the pool.
 		runtime.LockOSThread()
-		defer runtime.UnlockOSThread()
 		defer func() {
 			if r := recover(); r != nil {
 				fmt.Fprintln(os.Stderr, "popup window panic:", r)
@@ -654,9 +656,9 @@ func userDownloadsDir() string {
 // ------------------------------------------------------------------ folder picker (IFileOpenDialog)
 
 var (
-	clsidFileOpenDialog = windows.GUID{Data1: 0xDC1C5A9C, Data2: 0xE88A, Data3: 0x4DDE, Data4: [8]byte{0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}}
-	iidIFileOpenDialog  = windows.GUID{Data1: 0xD57C7288, Data2: 0xD4AD, Data3: 0x4768, Data4: [8]byte{0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60}}
-	iidIShellItem       = windows.GUID{Data1: 0x43826D1E, Data2: 0xE718, Data3: 0x42EE, Data4: [8]byte{0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}}
+	clsidFileOpenDialog          = windows.GUID{Data1: 0xDC1C5A9C, Data2: 0xE88A, Data3: 0x4DDE, Data4: [8]byte{0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}}
+	iidIFileOpenDialog           = windows.GUID{Data1: 0xD57C7288, Data2: 0xD4AD, Data3: 0x4768, Data4: [8]byte{0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60}}
+	iidIShellItem                = windows.GUID{Data1: 0x43826D1E, Data2: 0xE718, Data3: 0x42EE, Data4: [8]byte{0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}}
 	pSHCreateItemFromParsingName = shell32.NewProc("SHCreateItemFromParsingName")
 )
 
@@ -683,8 +685,8 @@ func (s *winShell) PickFolder(current string) string {
 		}
 		defer comCall(dlg, 2) // Release
 		var opts uint32
-		comCall(dlg, 10, uintptr(unsafe.Pointer(&opts)))           // GetOptions
-		comCall(dlg, 9, uintptr(opts|0x20|0x40|0x800))             // SetOptions: PICKFOLDERS|FORCEFILESYSTEM|PATHMUSTEXIST
+		comCall(dlg, 10, uintptr(unsafe.Pointer(&opts)))                             // GetOptions
+		comCall(dlg, 9, uintptr(opts|0x20|0x40|0x800))                               // SetOptions: PICKFOLDERS|FORCEFILESYSTEM|PATHMUSTEXIST
 		comCall(dlg, 17, uintptr(unsafe.Pointer(utf16("Choose a download folder")))) // SetTitle
 		if current != "" && exists(current) {
 			var item uintptr

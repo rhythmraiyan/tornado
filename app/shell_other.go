@@ -31,10 +31,10 @@ func (s *otherShell) Run(background bool) {
 	case <-s.quit:
 	}
 }
-func (s *otherShell) ShowMain(string)        {}
-func (s *otherShell) OpenProgress(string)    {}
-func (s *otherShell) OpenConfirm(string)     {}
-func (s *otherShell) CloseProgress(string)   {}
+func (s *otherShell) ShowMain(string)          {}
+func (s *otherShell) OpenProgress(string)      {}
+func (s *otherShell) OpenConfirm(string)       {}
+func (s *otherShell) CloseProgress(string)     {}
 func (s *otherShell) PickFolder(string) string { return "" }
 func (s *otherShell) OpenPath(p string) bool {
 	return exec.Command("xdg-open", p).Start() == nil
@@ -48,19 +48,26 @@ func (s *otherShell) Quit() {
 		close(s.quit)
 	}
 }
-func (s *otherShell) SetAutostart(bool)                  {}
-func (s *otherShell) PlaySound(string)                   {}
-func (s *otherShell) ReadClipboard() string              { return os.Getenv("TORNADO_FAKE_CLIP") }
-func (s *otherShell) WriteClipboard(string)              {}
-func (s *otherShell) SetTrayStatus(float64, int)         {}
-func (s *otherShell) PowerAction(act string)             { fmt.Println("power action:", act) }
-func (s *otherShell) DetectBrowsers() []map[string]string { return []map[string]string{{"id": "chrome", "name": "Google Chrome"}, {"id": "edge", "name": "Microsoft Edge"}} }
-func (s *otherShell) OpenBrowserExtensions(string) bool   { return false }
+func (s *otherShell) SetAutostart(bool)          {}
+func (s *otherShell) PlaySound(string)           {}
+func (s *otherShell) ReadClipboard() string      { return os.Getenv("TORNADO_FAKE_CLIP") }
+func (s *otherShell) WriteClipboard(string)      {}
+func (s *otherShell) SetTrayStatus(float64, int) {}
+func (s *otherShell) PowerAction(act string)     { fmt.Println("power action:", act) }
+func (s *otherShell) DetectBrowsers() []map[string]string {
+	return []map[string]string{{"id": "chrome", "name": "Google Chrome"}, {"id": "edge", "name": "Microsoft Edge"}}
+}
+func (s *otherShell) OpenBrowserExtensions(string) bool { return false }
 
-func systemProxy() string           { return "" }
-func hideWindow(cmd *exec.Cmd)      {}
-func killTree(cmd *exec.Cmd) error  { if cmd.Process != nil { return cmd.Process.Kill() }; return nil }
-func userDownloadsDir() string      { return "" }
-func runUninstall()                 {}
-func fatalBox(msg string)           { fmt.Fprintln(os.Stderr, msg) }
-func scanFile(string) string        { return "" }
+func systemProxy() string      { return "" }
+func hideWindow(cmd *exec.Cmd) {}
+func killTree(cmd *exec.Cmd) error {
+	if cmd.Process != nil {
+		return cmd.Process.Kill()
+	}
+	return nil
+}
+func userDownloadsDir() string { return "" }
+func runUninstall()            {}
+func fatalBox(msg string)      { fmt.Fprintln(os.Stderr, msg) }
+func scanFile(string) string   { return "" }

@@ -256,13 +256,14 @@ function matches(d){
 function metaText(d){
   if(d.awaitRefresh) return "Waiting for a fresh link from your browser…";
   switch(d.status){
-    case "Downloading": return [d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done), fmtSpeed(d.speed), fmtEta(d.eta)].filter(Boolean).join("  ·  ");
+    case "Downloading": if(d.note) return [d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done), d.note].join("  ·  ");
+      return [d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done), fmtSpeed(d.speed), fmtEta(d.eta)].filter(Boolean).join("  ·  ");
     case "Connecting": return "Connecting…";
     case "Finishing": return "Finishing up…";
     case "Queued": return "Waiting in queue" + (d.size>0? "  ·  "+fmtBytes(d.size):"");
     case "Paused": return "Paused" + (d.size>0? `  ·  ${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : "") + (d.size>0 && !d.resumable ? "  ·  will restart":"");
     case "Completed": return [fmtBytes(d.size), ago(d.finished)].filter(Boolean).join("  ·  ");
-    case "Error": return d.error || "Something went wrong";
+    case "Error": return [d.error || "Something went wrong", d.note].filter(Boolean).join("  ·  ");
     case "Pending": return "Waiting for you to confirm" + (d.size>0? "  ·  "+fmtBytes(d.size):"");
     case "NeedsLogin": return "Needs a username and password";
     case "Scanning": return "Scanning with Microsoft Defender…";
@@ -434,8 +435,8 @@ function handleEvents(st){
   if(evSeq<0){ evSeq = st.eventSeq; return; }
   for(const e of st.events||[]){
     if(e.type==="done" && !st.settings.show_complete) toast({icon:"check",color:"var(--green)",title:"Download complete",sub:e.text,goLabel:"Open",go:()=>act("open",{id:e.id})});
-    else if(e.type==="error") toast({icon:"err",color:"var(--red)",title:"Download failed",sub:e.text,goLabel:"Retry",go:()=>act("resume",{id:e.id})});
-    else if(e.type==="login") toast({icon:"key",color:"var(--orange)",title:"Sign-in needed",sub:e.text,goLabel:"Sign In",go:()=>openLogin(e.id)});
+    else if(e.type==="error") toast({icon:"err",color:"var(--red)",title:"Download failed",sub:e.text,goLabel:"Retry",go:()=>act("resume",{id:e.id}),sticky:true,key:"err:"+e.id});
+    else if(e.type==="login") toast({icon:"key",color:"var(--orange)",title:"Sign-in needed",sub:e.text,goLabel:"Sign In",go:()=>openLogin(e.id),sticky:true,key:"login:"+e.id});
     else if(e.type==="update") toast({icon:"bolt",color:"var(--accent)",title:`Tornado ${e.text} is available`,goLabel:"Update",go:()=>act("installUpdate"),sticky:true,key:"upd"});
     else if(e.type==="refreshed") toast({icon:"refresh",color:"var(--green)",title:"Link refreshed — continuing",sub:e.text});
     else if(e.type==="sched") toast({icon:"calendar",color:"var(--accent)",title:e.text});

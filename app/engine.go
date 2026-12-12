@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,15 +19,28 @@ import (
 
 const (
 	chunkSize  = 64 * 1024
-	minSplit   = 1 << 20 // never split a part with less than 2 MB left
-	maxRetries = 10
-	idleLimit  = 40 * time.Second
+	minSplit   = 256 << 10 // never split a part with less than 512 KB left
+	maxRetries = 30        // consecutive attempts with no progress (~7 min with backoff)
+	idleLimit  = 20 * time.Second
+
+	// connection health: checked every healthEvery by monitor()
+	healthEvery      = 2 * time.Second
+	stallAllAfter    = 4 // windows with zero bytes from every connection before reconnecting all
+	slowAfter        = 2 // windows a connection may run far below its peers before it is replaced
+	slowRatio        = 8 // "far below" = slower than median/slowRatio
+	stallBytesPerSec = 4 << 10
 )
 
 type Segment struct {
 	Start int64 `json:"start"`
 	End   int64 `json:"end"` // inclusive
 	Pos   int64 `json:"pos"` // next byte to write
+
+	// runtime only
+	cancel  context.CancelFunc
+	evicted bool  // set by monitor when it kills a stalled/slow connection on purpose
+	lastPos int64 // Pos at the previous health check
+	slow    int   // consecutive slow health checks
 }
 
 // Item is one download (file, or video/stream via yt-dlp).
@@ -44,9 +59,9 @@ type Item struct {
 	Size         int64             `json:"size"` // -1 = unknown
 	Resumable    bool              `json:"resumable"`
 	Connections  int               `json:"connections"`
-	Headers      map[string]string `json:"-"`                    // runtime only; persisted via SafeHeaders + Sealed
-	SafeHeaders  map[string]string `json:"headers,omitempty"`    // non-secret headers (Referer, User-Agent)
-	Sealed       string            `json:"sealed,omitempty"`     // Cookie/Authorization, encrypted with DPAPI
+	Headers      map[string]string `json:"-"`                      // runtime only; persisted via SafeHeaders + Sealed
+	SafeHeaders  map[string]string `json:"headers,omitempty"`      // non-secret headers (Referer, User-Agent)
+	Sealed       string            `json:"sealed,omitempty"`       // Cookie/Authorization, encrypted with DPAPI
 	SpeedLimitKB int               `json:"speedLimitKB,omitempty"` // per-download limit, 0 = none
 	ScanResult   string            `json:"scan,omitempty"`
 	Segments     []*Segment        `json:"segments,omitempty"`
@@ -61,15 +76,19 @@ type Item struct {
 	ShowWindow   bool              `json:"-"`
 	itemLim      *rateLimiter
 
-	speed       float64
-	activeConns int
-	running     bool
-	cancel      context.CancelFunc
-	done        chan struct{}
-	stopped     bool
+	speed        float64
+	activeConns  int
+	note         string // live status shown instead of speed, e.g. "Reconnecting…"
+	retryAt      time.Time
+	autoRetries  int // automatic restarts after network failures (reset on progress)
+	startBytes   int64
+	running      bool
+	cancel       context.CancelFunc
+	done         chan struct{}
+	stopped      bool
 	awaitRefresh bool
-	phaseBase   int64 // video: bytes of finished earlier phases
-	mgr         *Manager
+	phaseBase    int64 // video: bytes of finished earlier phases
+	mgr          *Manager
 }
 
 func (it *Item) lock()   { it.mu.Lock() }
@@ -137,6 +156,8 @@ func (it *Item) Start() {
 	it.done = make(chan struct{})
 	it.Error = ""
 	it.Status = "Connecting"
+	it.retryAt = time.Time{}
+	it.startBytes = it.downloadedLocked()
 	done := it.done
 	it.unlock()
 	go func() {
@@ -179,6 +200,15 @@ func (it *Item) Start() {
 			it.Status = "Error"
 			if it.Error == "" {
 				it.Error = FriendlyError(err)
+			}
+			if it.downloadedLocked() > it.startBytes {
+				it.autoRetries = 0 // it was making progress: give it a fresh budget
+			}
+			// Network trouble is usually temporary (Wi-Fi drop, VPN switch, server hiccup).
+			// IDM gives up and waits for you; Tornado keeps the download and tries again by itself.
+			if isNetworkError(err) && it.Resumable && it.autoRetries < maxAutoRetries {
+				it.autoRetries++
+				it.retryAt = time.Now().Add(autoRetryDelay(it.autoRetries))
 			}
 		default:
 			it.Status = "Completed"
@@ -433,7 +463,7 @@ func (it *Item) runSegmented(ctx context.Context, part string) error {
 			if i == n-1 {
 				b = size - 1
 			}
-			segs = append(segs, &Segment{a, b, a})
+			segs = append(segs, &Segment{Start: a, End: b, Pos: a})
 		}
 		it.lock()
 		it.Segments = segs
@@ -552,6 +582,11 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 		err := func() error {
 			rctx, rcancel := context.WithCancel(ctx)
 			defer rcancel()
+			it.lock()
+			seg.cancel, seg.evicted, seg.slow = rcancel, false, 0
+			seg.lastPos = seg.Pos
+			it.unlock()
+			defer func() { it.lock(); seg.cancel = nil; it.unlock() }()
 			resp, err := it.request(rctx, url, start, end)
 			if err != nil {
 				return err
@@ -607,11 +642,22 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 		if ctx.Err() != nil {
 			return nil
 		}
+		it.lock()
+		evicted := seg.evicted
+		seg.evicted = false
+		it.unlock()
+		if evicted && retries == 0 {
+			continue // we cut a slow connection on purpose: open a fresh one right away
+		}
 		retries++
 		if retries > maxRetries {
 			return err
 		}
-		wait := time.Duration(1<<uint(min(retries, 5))) * time.Second
+		// quick first reconnects (IDM waits a fixed 5 s; dropped connections usually come back at once)
+		wait := []time.Duration{0, 500 * time.Millisecond, time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}[min(retries-1, 5)]
+		if retries > 6 {
+			wait = 15 * time.Second
+		}
 		if he != nil && (he.Code == 429 || he.Code == 503) {
 			// the server asked us to slow down: honour Retry-After
 			wait = backoffFor(he, retries)
@@ -715,6 +761,9 @@ func (it *Item) monitor(ctx context.Context, wg *sync.WaitGroup) {
 	last := it.downloadedLocked()
 	it.unlock()
 	lastT := time.Now()
+	lastHealth := lastT
+	stallWindows := 0
+	defer func() { it.lock(); it.note = ""; it.unlock() }()
 	for {
 		select {
 		case <-done:
@@ -740,8 +789,88 @@ func (it *Item) monitor(ctx context.Context, wg *sync.WaitGroup) {
 				}
 				it.activeConns = act
 			}
+			if now.Sub(lastHealth) >= healthEvery {
+				it.checkHealthLocked(&stallWindows)
+				lastHealth = now
+			}
 			it.unlock()
 			last, lastT = cur, now
+		}
+	}
+}
+
+// checkHealthLocked keeps every connection pulling its weight, which is where IDM is weakest:
+//   - if no connection has delivered a byte for a while, all of them are reconnected at once
+//     (instead of each waiting out a long read timeout), and the user sees "Reconnecting…";
+//   - a connection running far slower than its peers is dropped and reopened; a new TCP
+//     connection usually lands on a healthier route or server, and work-stealing gives the
+//     idle worker a share of the remaining bytes meanwhile.
+//
+// Called with it.mu held.
+func (it *Item) checkHealthLocked(stallWindows *int) {
+	if it.Kind != "file" || !it.Resumable {
+		return
+	}
+	type live struct {
+		s    *Segment
+		rate float64
+	}
+	var ls []live
+	var total int64
+	for _, s := range it.Segments {
+		if s.cancel == nil || s.Pos > s.End {
+			s.lastPos = s.Pos
+			continue
+		}
+		d := s.Pos - s.lastPos
+		s.lastPos = s.Pos
+		total += d
+		ls = append(ls, live{s, float64(d) / healthEvery.Seconds()})
+	}
+	if len(ls) == 0 {
+		return
+	}
+	// a trickle (a few bytes a second) is as bad as nothing: treat it as a stall
+	if float64(total) < stallBytesPerSec*healthEvery.Seconds() {
+		*stallWindows++
+		if *stallWindows >= 2 {
+			it.note = "Reconnecting…"
+		}
+		if *stallWindows >= stallAllAfter {
+			for _, l := range ls {
+				l.s.evicted = true
+				l.s.cancel()
+			}
+			*stallWindows = 0
+		}
+		return
+	}
+	*stallWindows = 0
+	it.note = ""
+	if len(ls) < 3 || it.SpeedLimitKB > 0 || limiter.rate > 0 {
+		return // too few peers to compare, or the user is limiting speed on purpose
+	}
+	rates := make([]float64, len(ls))
+	for i, l := range ls {
+		rates[i] = l.rate
+	}
+	sort.Float64s(rates)
+	median := rates[len(rates)/2]
+	if median < 64*1024 {
+		return // the whole link is slow; replacing connections would not help
+	}
+	evicted := 0
+	for _, l := range ls {
+		if l.rate < median/slowRatio && l.s.End-l.s.Pos > 2*minSplit {
+			l.s.slow++
+			if l.s.slow >= slowAfter && evicted < 2 {
+				l.s.slow = 0
+				l.s.evicted = true
+				l.s.cancel()
+				evicted++
+			}
+		} else {
+			l.s.slow = 0
 		}
 	}
 }
@@ -806,6 +935,41 @@ func backoffFor(he *HTTPStatusError, attempt int) time.Duration {
 		return he.RetryAfter
 	}
 	return time.Duration(min(attempt*3, 30)) * time.Second
+}
+
+const maxAutoRetries = 12
+
+// 15 s, 30 s, 1 min, 2 min, then every 5 min (≈ 45 min in total)
+func autoRetryDelay(n int) time.Duration {
+	d := 15 * time.Second << uint(min(n-1, 5))
+	if d > 5*time.Minute {
+		d = 5 * time.Minute
+	}
+	return d
+}
+
+// isNetworkError reports errors that a later retry can fix: timeouts, refused/reset
+// connections, DNS failures, dropped transfers and 5xx/429 from the server.
+func isNetworkError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var he *HTTPStatusError
+	if errors.As(err, &he) {
+		return he.Code >= 500 || he.Code == 429 || he.Code == 408
+	}
+	var ne net.Error
+	if errors.As(err, &ne) {
+		return true
+	}
+	t := strings.ToLower(err.Error())
+	for _, k := range []string{"timeout", "timed out", "connectex", "did not properly respond", "refused", "reset",
+		"eof", "broken pipe", "unreachable", "no such host", "closed before", "stopped before"} {
+		if strings.Contains(t, k) {
+			return true
+		}
+	}
+	return false
 }
 
 func isAuthError(err error) bool {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"time"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -16,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // AppVersion is set at build time: -ldflags "-X main.AppVersion=x.y.z"
@@ -230,6 +230,17 @@ func randToken() string {
 }
 
 // FriendlyError turns Go errors into short messages a person can act on.
+// hostHint returns " (example.com)" for errors that carry a URL.
+func hostHint(err error) string {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		if u, perr := url.Parse(ue.URL); perr == nil && u.Host != "" {
+			return " (" + u.Hostname() + ")"
+		}
+	}
+	return ""
+}
+
 func FriendlyError(err error) string {
 	if err == nil {
 		return ""
@@ -271,6 +282,10 @@ func FriendlyError(err error) string {
 		return "Couldn't connect through the proxy. Check proxy settings."
 	case strings.Contains(t, "reset") || strings.Contains(t, "eof") || strings.Contains(t, "closed") || strings.Contains(t, "broken pipe"):
 		return "The connection was interrupted. Press Resume to continue."
+	case strings.Contains(t, "connectex") || strings.Contains(t, "did not properly respond") || strings.Contains(t, "timed out"):
+		return "The server isn't answering from your network" + hostHint(err) + ". It may be blocked by your ISP or limiting connections."
+	case strings.Contains(t, "unreachable"):
+		return "No internet connection. Tornado will continue when you're back online."
 	case strings.Contains(t, "timeout"):
 		return "The connection timed out. Check your internet and press Resume."
 	case errors.Is(err, syscall.ENOSPC) || strings.Contains(t, "not enough space") || strings.Contains(t, "no space"):

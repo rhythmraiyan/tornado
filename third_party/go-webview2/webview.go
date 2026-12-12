@@ -257,6 +257,9 @@ func wndproc(hwnd, msg, wp, lp uintptr) uintptr {
 			if w.onClose != nil && !w.onClose() {
 				return 0
 			}
+			if c, ok := w.browser.(*edge.Chromium); ok && c.GetController() != nil {
+				_ = c.GetController().Close() // Tornado patch: release the WebView before its window goes
+			}
 			_, _, _ = w32.User32DestroyWindow.Call(hwnd)
 		case w32.WMDestroy:
 			w.Terminate()

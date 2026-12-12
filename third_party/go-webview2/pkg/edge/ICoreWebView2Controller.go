@@ -130,3 +130,14 @@ func (i *ICoreWebView2Controller) MoveFocus(reason uintptr) error {
 	}
 	return nil
 }
+
+// Close shuts the WebView down and releases its browser resources. Call it before the
+// host window is destroyed; a controller left open on a dead window/thread can stall
+// the other WebViews that share the same browser process. (Tornado patch)
+func (i *ICoreWebView2Controller) Close() error {
+	_, _, err := i.vtbl.Close.Call(uintptr(unsafe.Pointer(i)))
+	if err != windows.ERROR_SUCCESS {
+		return err
+	}
+	return nil
+}

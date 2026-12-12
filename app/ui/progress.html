@@ -131,7 +131,7 @@ function render(d){
   $("#name").textContent = d.name; $("#src").textContent = hostOf(d.url) + (d.kind==="video" ? "  ·  video, "+(d.quality||"best") : "");
   const pct = d.progress||0;
   $("#pct").textContent = d.status==="Connecting" ? "…" : (pct<10? pct.toFixed(1):Math.floor(pct))+"%";
-  $("#spd").textContent = isActive(d) && d.speed ? fmtSpeed(d.speed) : ({Paused:"Paused",Queued:"Waiting in queue",Connecting:"Connecting…",Finishing:"Finishing up…",Scanning:"Scanning for threats…"}[d.status]||"");
+  $("#spd").textContent = d.note ? d.note : isActive(d) && d.speed ? fmtSpeed(d.speed) : ({Paused:"Paused",Queued:"Waiting in queue",Connecting:"Connecting…",Finishing:"Finishing up…",Scanning:"Scanning for threats…"}[d.status]||"");
   $("#pbar").className = "pbar"+(isActive(d)?"":" paused"); $("#pfill").style.width = pct+"%";
   $("#gDone").textContent = d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done);
   $("#gEta").textContent = isActive(d)? (fmtEta(d.eta).replace(" left","")||"—") : "—";

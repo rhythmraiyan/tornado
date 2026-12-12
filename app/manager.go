@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
-	"encoding/base64"
-	"errors"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -46,7 +48,7 @@ type Settings struct {
 	ProxyURL           string    `json:"proxy_url"`
 	AfterAll           string    `json:"after_all"` // nothing | exit | sleep | shutdown  (one-shot)
 	Schedule           Scheduler `json:"schedule"`
-	SchedulerAfter     string    `json:"scheduler_after"` // what to do after a scheduled run
+	SchedulerAfter     string    `json:"scheduler_after"`      // what to do after a scheduled run
 	CookiesFromBrowser string    `json:"cookies_from_browser"` // "" | firefox | edge | chrome | brave (opt-in)
 	AskBeforeDownload  bool      `json:"ask_before_download"`  // show the File Info dialog for browser downloads
 	ScanDownloads      bool      `json:"scan_downloads"`       // Microsoft Defender scan after download
@@ -132,9 +134,10 @@ func httpClient() *http.Client {
 	tr := &http.Transport{
 		Proxy:                 proxyFunc(s),
 		MaxIdleConnsPerHost:   32,
+		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 15 * time.Second}).DialContext,
 		IdleConnTimeout:       60 * time.Second,
-		TLSHandshakeTimeout:   20 * time.Second,
-		ResponseHeaderTimeout: 40 * time.Second,
+		TLSHandshakeTimeout:   15 * time.Second,
+		ResponseHeaderTimeout: 20 * time.Second,
 		DisableCompression:    true,
 		ForceAttemptHTTP2:     false, // separate TCP connections per part = real multi-connection speed
 	}
@@ -418,8 +421,17 @@ func (m *Manager) Items() []*Item {
 	return append([]*Item(nil), m.items...)
 }
 
+func shortDur(d time.Duration) string {
+	s := int(d.Round(time.Second) / time.Second)
+	if s < 60 {
+		return fmt.Sprintf("%d s", s)
+	}
+	return fmt.Sprintf("%d min %d s", s/60, s%60)
+}
+
 func (m *Manager) Resume(it *Item) {
 	it.lock()
+	it.autoRetries = 0
 	if it.Status == "Paused" || it.Status == "Error" || it.Status == "Pending" {
 		it.Status = "Queued"
 	}
@@ -502,6 +514,9 @@ func (m *Manager) Tick() {
 		}
 		it.lock()
 		q := it.Status == "Queued" && !it.running
+		if it.Status == "Error" && !it.running && !it.retryAt.IsZero() && time.Now().After(it.retryAt) {
+			q = true // automatic retry after a network failure
+		}
 		show := it.ShowWindow
 		it.ShowWindow = false
 		it.unlock()
@@ -740,7 +755,10 @@ func (m *Manager) Loop() {
 					m.seenErr[id] = true
 					m.push("login", name, id)
 				}
-				if st == "Error" && !m.seenErr[id] {
+				it.lock()
+				willRetry := !it.retryAt.IsZero() && it.autoRetries < maxAutoRetries
+				it.unlock()
+				if st == "Error" && !m.seenErr[id] && !willRetry {
 					m.seenErr[id] = true
 					m.push("error", name, id)
 					if s.Sounds {
@@ -883,6 +901,7 @@ type ItemView struct {
 	Waiting   bool        `json:"awaitRefresh"`
 	SpeedKB   int         `json:"speedLimitKB"`
 	Scan      string      `json:"scan"`
+	Note      string      `json:"note"`
 }
 
 func (it *Item) View() ItemView {
@@ -895,6 +914,13 @@ func (it *Item) View() ItemView {
 	if it.running {
 		v.Speed = it.speed
 		v.Conns = it.activeConns
+		v.Note = it.note
+	} else if it.Status == "Error" && !it.retryAt.IsZero() {
+		if left := time.Until(it.retryAt); left > 0 {
+			v.Note = fmt.Sprintf("Trying again in %s", shortDur(left))
+		} else {
+			v.Note = "Trying again…"
+		}
 		if it.Size > 0 && it.speed > 1 {
 			v.ETA = float64(it.Size-v.Done) / it.speed
 		}

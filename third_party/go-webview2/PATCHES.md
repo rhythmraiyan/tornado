@@ -12,3 +12,4 @@ Upstream: https://github.com/jchv/go-webview2 (MIT). Changes made for Tornado:
 4. **Window options**: `Hidden`, `Style`, `ExStyle`, explicit position (`UsePos`, `X`, `Y`).
 5. **Close handler**: `SetCloseHandler(w, func() bool)`; return false to keep the window
    (used for "close to tray").
+- WM_CLOSE closes the ICoreWebView2Controller before DestroyWindow (a controller left open on a destroyed popup froze the main window).

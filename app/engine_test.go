@@ -3,9 +3,11 @@ package main
 import (
 	"bytes"
 	"crypto/rand"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -19,33 +21,33 @@ import (
 
 type fakeShell struct{ progress atomic.Int32 }
 
-func (f *fakeShell) Run(bool)                          {}
-func (f *fakeShell) ShowMain(string)                   {}
-func (f *fakeShell) OpenProgress(string)               { f.progress.Add(1) }
-func (f *fakeShell) OpenConfirm(string)                {}
-func (f *fakeShell) CloseProgress(string)              {}
-func (f *fakeShell) PickFolder(string) string          { return "" }
-func (f *fakeShell) OpenPath(string) bool              { return true }
-func (f *fakeShell) Reveal(string, string)             {}
-func (f *fakeShell) OpenURL(string)                    {}
-func (f *fakeShell) Quit()                             {}
-func (f *fakeShell) SetAutostart(bool)                 {}
-func (f *fakeShell) PlaySound(string)                  {}
-func (f *fakeShell) ReadClipboard() string             { return "" }
-func (f *fakeShell) WriteClipboard(string)             {}
-func (f *fakeShell) SetTrayStatus(float64, int)        {}
-func (f *fakeShell) PowerAction(string)                {}
+func (f *fakeShell) Run(bool)                            {}
+func (f *fakeShell) ShowMain(string)                     {}
+func (f *fakeShell) OpenProgress(string)                 { f.progress.Add(1) }
+func (f *fakeShell) OpenConfirm(string)                  {}
+func (f *fakeShell) CloseProgress(string)                {}
+func (f *fakeShell) PickFolder(string) string            { return "" }
+func (f *fakeShell) OpenPath(string) bool                { return true }
+func (f *fakeShell) Reveal(string, string)               {}
+func (f *fakeShell) OpenURL(string)                      {}
+func (f *fakeShell) Quit()                               {}
+func (f *fakeShell) SetAutostart(bool)                   {}
+func (f *fakeShell) PlaySound(string)                    {}
+func (f *fakeShell) ReadClipboard() string               { return "" }
+func (f *fakeShell) WriteClipboard(string)               {}
+func (f *fakeShell) SetTrayStatus(float64, int)          {}
+func (f *fakeShell) PowerAction(string)                  {}
 func (f *fakeShell) DetectBrowsers() []map[string]string { return nil }
-func (f *fakeShell) OpenBrowserExtensions(string) bool { return false }
+func (f *fakeShell) OpenBrowserExtensions(string) bool   { return false }
 
 type fileServer struct {
 	data      []byte
 	ranges    bool
-	perConnBS int           // bytes per second per connection (0 = unlimited)
-	failFirst atomic.Int32  // drop this many connections mid-body
-	status    atomic.Int32  // force a status code (e.g. 429) while > 0 ...
-	statusN   atomic.Int32  // ... for this many requests
-	needAuth  string        // "user:pass" for Basic auth
+	perConnBS int          // bytes per second per connection (0 = unlimited)
+	failFirst atomic.Int32 // drop this many connections mid-body
+	status    atomic.Int32 // force a status code (e.g. 429) while > 0 ...
+	statusN   atomic.Int32 // ... for this many requests
+	needAuth  string       // "user:pass" for Basic auth
 	requests  atomic.Int32
 }
 
@@ -127,6 +129,15 @@ func newTestManager(t *testing.T) (*Manager, *fakeShell) {
 	settingsV.ScanDownloads = false
 	settingsMu.Unlock()
 	m.applySettings()
+	t.Cleanup(func() { // stop workers before TempDir is removed
+		m.PauseAll()
+		for _, it := range m.Items() {
+			for i := 0; i < 100 && it.View().Status == "Downloading"; i++ {
+				time.Sleep(20 * time.Millisecond)
+			}
+		}
+		time.Sleep(100 * time.Millisecond)
+	})
 	return m, sh
 }
 
@@ -400,7 +411,7 @@ func TestExtensionAuthRules(t *testing.T) {
 
 func TestVersionCompare(t *testing.T) {
 	for _, c := range []struct {
-		a, b string
+		a, b  string
 		newer bool
 	}{{"2.0.3", "2.0.2", true}, {"2.1.0", "2.0.9", true}, {"2.0.2", "2.0.2", false}, {"2.0.2", "2.0.2-dev.5", true}, {"10.0.0", "9.9.9", true}} {
 		if got := versionNewer(c.a, c.b); got != c.newer {
@@ -423,6 +434,117 @@ func TestGlobalSpeedLimitAcrossConnections(t *testing.T) {
 	v := waitDone(t, m.Add(AddOptions{URL: srv.URL + "/global.bin", Connections: 8}), 30*time.Second)
 	if d := time.Since(t0); d < 2000*time.Millisecond || d > 3600*time.Millisecond {
 		t.Fatalf("1 MB at 400 KB/s over 8 connections should take ~2.5 s, took %v", d)
+	}
+	checkFile(t, v, data)
+}
+
+// stallServer serves ranges; the first `stalls` range responses starting past the middle
+// of the file send a little data and then hang forever, like a dead route or a throttled
+// connection. Everything else streams at full speed.
+type stallServer struct {
+	data   []byte
+	stalls atomic.Int32
+}
+
+func (s *stallServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	n := int64(len(s.data))
+	var a, b int64 = 0, n - 1
+	if rg := r.Header.Get("Range"); rg != "" {
+		fmt.Sscanf(rg, "bytes=%d-%d", &a, &b)
+		if b <= 0 || b >= n {
+			b = n - 1
+		}
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", a, b, n))
+		w.Header().Set("Content-Length", fmt.Sprint(b-a+1))
+		w.WriteHeader(206)
+	} else {
+		w.Header().Set("Content-Length", fmt.Sprint(n))
+	}
+	if a > n/2 && s.stalls.Add(-1) >= 0 {
+		w.Write(s.data[a : a+512])
+		w.(http.Flusher).Flush()
+		<-r.Context().Done() // hang until the client gives up
+		return
+	}
+	w.Write(s.data[a : b+1])
+}
+
+func TestStalledConnectionsAreReplaced(t *testing.T) {
+	data := randData(24 << 20)
+	ss := &stallServer{data: data}
+	ss.stalls.Store(3)
+	srv := httptest.NewServer(ss)
+	defer srv.Close()
+	m, _ := newTestManager(t)
+	t0 := time.Now()
+	v := waitDone(t, m.Add(AddOptions{URL: srv.URL + "/big.bin", Connections: 8}), 60*time.Second)
+	if v.Status != "Completed" {
+		t.Fatalf("got %s: %s", v.Status, v.Error)
+	}
+	checkFile(t, v, data)
+	// the old engine waited out a 40 s read timeout; healthy peers + stealing should finish far sooner
+	if el := time.Since(t0); el > 15*time.Second {
+		t.Fatalf("stalled connections held the download up for %v", el)
+	}
+}
+
+func TestAllConnectionsStallThenRecover(t *testing.T) {
+	data := randData(8 << 20)
+	ss := &stallServer{data: data}
+	ss.stalls.Store(100) // every connection past the middle hangs for a while…
+	srv := httptest.NewServer(ss)
+	defer srv.Close()
+	m, _ := newTestManager(t)
+	it := m.Add(AddOptions{URL: srv.URL + "/flaky.bin", Connections: 4})
+	sawNote := false
+	deadline := time.Now().Add(12 * time.Second)
+	for time.Now().Before(deadline) && !sawNote {
+		sawNote = it.View().Note != ""
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !sawNote {
+		t.Fatal("a fully stalled download should say Reconnecting… instead of showing 0 B/s")
+	}
+	ss.stalls.Store(0) // …then the route comes back
+	v := waitDone(t, it, 40*time.Second)
+	if v.Status != "Completed" {
+		t.Fatalf("got %s: %s", v.Status, v.Error)
+	}
+	checkFile(t, v, data)
+}
+
+func TestNetworkFailuresRetryByThemselves(t *testing.T) {
+	if !isNetworkError(errors.New(`dial tcp 1.2.3.4:443: connectex: A connection attempt failed because the connected party did not properly respond`)) {
+		t.Fatal("connect timeout must count as a network error")
+	}
+	if isNetworkError(&HTTPStatusError{Code: 404}) || !isNetworkError(&HTTPStatusError{Code: 503}) {
+		t.Fatal("404 is final, 503 is temporary")
+	}
+	if autoRetryDelay(1) != 15*time.Second || autoRetryDelay(20) != 5*time.Minute {
+		t.Fatal("unexpected retry schedule")
+	}
+	msg := FriendlyError(&url.Error{Op: "Get", URL: "https://proof.ovh.net/files/100Mb.dat",
+		Err: errors.New("dial tcp: connectex: A connection attempt failed because the connected party did not properly respond")})
+	if !strings.Contains(msg, "proof.ovh.net") || strings.Contains(msg, "connectex") {
+		t.Fatalf("error should be readable and name the server, got %q", msg)
+	}
+
+	// a download that failed on the network is restarted by the manager on schedule
+	data := randData(1 << 20)
+	srv := httptest.NewServer(&fileServer{data: data, ranges: true})
+	defer srv.Close()
+	m, _ := newTestManager(t)
+	it := m.Add(AddOptions{URL: srv.URL + "/later.bin", Paused: true})
+	it.lock()
+	it.Status, it.Resumable, it.retryAt, it.autoRetries = "Error", true, time.Now().Add(-time.Second), 1
+	it.unlock()
+	if n := it.View().Note; n != "Trying again…" {
+		t.Fatalf("note = %q", n)
+	}
+	m.Tick()
+	v := waitDone(t, it, 20*time.Second)
+	if v.Status != "Completed" {
+		t.Fatalf("auto-retry did not finish the download: %s %s", v.Status, v.Error)
 	}
 	checkFile(t, v, data)
 }
