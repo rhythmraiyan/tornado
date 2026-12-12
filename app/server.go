@@ -114,8 +114,14 @@ func (s *Server) Start() error {
 			return
 		}
 		st := currentSettings()
+		var known []string
+		for _, c := range Categories {
+			known = append(known, c.Exts...)
+		}
+		// knownTypes lets the extension tell "the user turned this type off" (in knownTypes,
+		// not in catchTypes) from "a type Tornado has no category for" (caught by default)
 		writeJSON(w, 200, map[string]any{"app": AppName, "version": AppVersion, "enabled": st.BrowserIntegration,
-			"video": VideoAvailable(), "catchTypes": strings.Fields(strings.ToLower(st.CatchTypes)),
+			"video": VideoAvailable(), "catchTypes": strings.Fields(strings.ToLower(st.CatchTypes)), "knownTypes": known,
 			"excludedSites": strings.Fields(strings.ToLower(st.ExcludedSites))})
 	})
 	mux.HandleFunc("/add", func(w http.ResponseWriter, r *http.Request) { s.handleExt(w, r, "file") })

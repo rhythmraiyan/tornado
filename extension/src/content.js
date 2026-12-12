@@ -51,11 +51,33 @@
 
   function attach() { if (!host.isConnected) (document.body || document.documentElement).appendChild(host); }
 
+  // Players often keep their <video> inside a shadow root, where querySelectorAll can't see it.
+  // Those are found with a slower walk, done at most every 1.5 s.
+  let shadowVideos = [], shadowAt = 0;
+  function deepVideos() {
+    const now = Date.now();
+    if (now - shadowAt > 1500) {
+      shadowAt = now;
+      shadowVideos = [];
+      const walk = (root, depth) => {
+        if (depth > 6) return;
+        for (const el of root.querySelectorAll("*")) {
+          if (el.shadowRoot) {
+            shadowVideos.push(...el.shadowRoot.querySelectorAll("video"));
+            walk(el.shadowRoot, depth + 1);
+          }
+        }
+      };
+      try { walk(document, 0); } catch (e) {}
+    }
+    return [...document.querySelectorAll("video"), ...shadowVideos.filter(v => v.isConnected)];
+  }
+
   function bestVideo(x, y) {
     let best = null, area = 0;
-    for (const v of document.querySelectorAll("video")) {
+    for (const v of deepVideos()) {
       const r = v.getBoundingClientRect();
-      if (r.width < 220 || r.height < 124) continue;
+      if (r.width < 180 || r.height < 100) continue;
       if (x != null && (x < r.left || x > r.right || y < r.top || y > r.bottom)) continue;
       const a = r.width * r.height;
       if (a > area) { area = a; best = v; }
@@ -91,6 +113,8 @@
     const v = bestVideo(e.clientX, e.clientY);
     if (v) show(v);
   }, { passive: true, capture: true });
+  // also show it when a video starts playing (keyboard, touch, autoplay)
+  document.addEventListener("playing", (e) => { const v = e.target; if (v && v.tagName === "VIDEO") { const r = v.getBoundingClientRect(); if (r.width >= 180 && r.height >= 100) show(v); } }, true);
   window.addEventListener("scroll", () => { if (target && W.classList.contains("show")) place(target); }, { passive: true });
   window.addEventListener("resize", () => { if (target && W.classList.contains("show")) place(target); });
   document.addEventListener("fullscreenchange", () => { const fs = document.fullscreenElement; (fs || document.body || document.documentElement).appendChild(host); });
