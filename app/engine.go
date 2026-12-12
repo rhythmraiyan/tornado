@@ -88,7 +88,9 @@ type Item struct {
 	done         chan struct{}
 	stopped      bool
 	awaitRefresh bool
-	phaseBase    int64 // video: bytes of finished earlier phases
+	phaseBase    int64            // video: bytes of finished earlier phases
+	wwwAuth      string           // last login challenge from the server
+	digest       *digestChallenge // set once the server asked for Digest login
 	mgr          *Manager
 }
 
@@ -219,6 +221,8 @@ func (it *Item) Start() {
 			// secrets are only needed while downloading
 			delete(it.Headers, "Cookie")
 			delete(it.Headers, "Authorization")
+			delete(it.Headers, loginHeader)
+			it.digest = nil
 		}
 	}()
 }
@@ -270,6 +274,27 @@ func (it *Item) Reset() {
 // ------------------------------------------------------------------ HTTP
 
 func (it *Item) request(ctx context.Context, url string, start, end int64) (*http.Response, error) {
+	resp, err := it.requestOnce(ctx, url, start, end)
+	var he *HTTPStatusError
+	if errors.As(err, &he) && he.Code == 401 && isDigest(he.Auth) {
+		// the server wants Digest login: answer the new challenge once (a stale nonce
+		// is renewed this way too); the same nonce refused twice means a wrong password
+		it.lock()
+		_, _, haveLogin := loginFromHeaders(it.Headers)
+		c := parseDigest(he.Auth)
+		retry := haveLogin && c != nil && (it.digest == nil || it.digest.nonce != c.nonce)
+		if retry {
+			it.digest = c
+		}
+		it.unlock()
+		if retry {
+			return it.requestOnce(ctx, url, start, end)
+		}
+	}
+	return resp, err
+}
+
+func (it *Item) requestOnce(ctx context.Context, url string, start, end int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
 		return nil, err
@@ -279,8 +304,19 @@ func (it *Item) request(ctx context.Context, url string, start, end int64) (*htt
 	req.Header.Set("Accept-Encoding", "identity")
 	it.lock()
 	for k, v := range it.Headers {
-		if v != "" {
+		if v != "" && k != loginHeader {
 			req.Header.Set(k, v)
+		}
+	}
+	if user, pass, ok := loginFromHeaders(it.Headers); ok {
+		if it.digest == nil && isDigest(it.wwwAuth) {
+			it.digest = parseDigest(it.wwwAuth)
+		}
+		if it.digest != nil {
+			req.Header.Set("Authorization", it.digest.authorization(user, pass, "GET", req.URL.RequestURI()))
+		} else {
+			// never send the password in plain Basic form to a server that asked for Digest
+			req.SetBasicAuth(user, pass)
 		}
 	}
 	it.unlock()
@@ -297,6 +333,16 @@ func (it *Item) request(ctx context.Context, url string, start, end int64) (*htt
 	}
 	if resp.StatusCode >= 400 {
 		he := &HTTPStatusError{Code: resp.StatusCode, Auth: resp.Header.Get("WWW-Authenticate")}
+		if resp.StatusCode == 401 {
+			for _, a := range resp.Header.Values("WWW-Authenticate") {
+				if isDigest(a) { // prefer Digest when the server offers both
+					he.Auth = a
+				}
+			}
+			it.lock()
+			it.wwwAuth = he.Auth
+			it.unlock()
+		}
 		he.RetryAfter = parseRetryAfter(resp.Header.Get("Retry-After"))
 		resp.Body.Close()
 		return nil, he

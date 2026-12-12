@@ -17,7 +17,18 @@ Multi-connection downloads, pause and resume, videos from 1,800+ sites, and a br
 - **Polite and resilient**: honours `Retry-After` on 429/503, retries dropped connections, per-download and global speed limits that add up exactly across connections.
 - **Password-protected downloads**: asks for a username and password on HTTP 401.
 - **Secure by default**: cookies and passwords are encrypted with Windows DPAPI and wiped when a download finishes; optional Microsoft Defender scan of every finished file.
-- **Auto-updates** for Tornado (from GitHub Releases, silent reinstall) and a daily video-engine update.
+- **Auto-updates** for Tornado (from GitHub Releases, silent reinstall, checksum-verified before it runs) and a daily video-engine update.
+- **Batch downloads**: put a range in a link, like `img[001-120].jpg` or `part[a-f].rar`, to add a whole numbered series at once.
+- **Basic and Digest logins**: the password is kept encrypted and never sent in plain Basic form to a server that asks for Digest.
+- **Marked like browser downloads**: finished files carry the Windows Mark-of-the-Web, so SmartScreen and Office Protected View still protect you.
+- **Browser control**: hold **Alt** while clicking a link to let the browser download it, turn catching off per site from the extension popup, and press **Alt+Shift+D** to download the video on the page.
+- **Command line** for scripts and other apps:
+
+  ```
+  Tornado.exe https://example.com/file.zip
+  Tornado.exe --add "https://example.com/ep[01-10].mp4" --folder D:\Shows --paused
+  Tornado.exe --video https://youtu.be/... --quality 720p
+  ```
 - **Queue, scheduler, and "when done: sleep / shut down / quit".**
 - **Refresh expired links** without losing progress: paste a new link, or let Tornado catch it from the browser.
 - Link grabber, clipboard watcher, speed limit, proxy (system / HTTP / SOCKS5), category folders, SHA-256 checksums.

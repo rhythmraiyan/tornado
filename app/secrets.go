@@ -9,7 +9,8 @@ import (
 // Headers that carry credentials. They are never written to disk in plain text:
 // on Windows they are encrypted with DPAPI (tied to the user's Windows account);
 // elsewhere they are simply not persisted.
-var secretHeaders = map[string]bool{"cookie": true, "authorization": true, "proxy-authorization": true}
+var secretHeaders = map[string]bool{"cookie": true, "authorization": true, "proxy-authorization": true,
+	strings.ToLower(loginHeader): true}
 
 func isSecretHeader(k string) bool { return secretHeaders[strings.ToLower(k)] }
 

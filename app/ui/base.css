@@ -151,6 +151,7 @@ svg{display:block}
 .veil.vis .sheet{transform:none}
 .sheet h2{font-family:var(--font-display);font-size:20px;font-weight:600;letter-spacing:-.02em}
 .sheet .lead{color:var(--text-2);font-size:13px;margin-top:4px}
+.sheet .lead code{font:12px ui-monospace,"Cascadia Mono",Consolas,monospace;background:rgba(127,127,127,.15);padding:1px 5px;border-radius:5px;color:var(--text)}
 .field{margin-top:18px}
 .field label{display:block;font-size:12px;font-weight:600;color:var(--text-2);margin-bottom:7px}
 textarea.in,input.in,select.in{width:100%;border:0;outline:0;background:var(--bg);border-radius:10px;padding:11px 12px;font-size:13.5px;

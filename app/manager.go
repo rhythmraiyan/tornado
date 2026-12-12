@@ -589,12 +589,15 @@ func (m *Manager) SetLogin(it *Item, user, pass string) error {
 	if user == "" {
 		return errors.New("Enter a username.")
 	}
+	// kept sealed (DPAPI) with the other secrets; sent as Basic or Digest as the server asks
 	tok := base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
 	it.lock()
 	if it.Headers == nil {
 		it.Headers = map[string]string{}
 	}
-	it.Headers["Authorization"] = "Basic " + tok
+	delete(it.Headers, "Authorization")
+	it.Headers[loginHeader] = tok
+	it.digest = nil
 	it.Status = "Queued"
 	it.Error = ""
 	it.unlock()
