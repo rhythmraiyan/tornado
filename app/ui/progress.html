@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tornado</title>
+<link rel="stylesheet" href="/static/base.css">
+<style>
+body{background:var(--surface-2);overflow:hidden}
+.wrap{padding:20px 22px 18px;height:100vh;display:flex;flex-direction:column}
+.top{display:flex;gap:14px;align-items:center}
+.top .tile{width:48px;height:48px;border-radius:12px;flex:none}
+.top .tile svg{width:22px;height:22px}
+.ttl{min-width:0;flex:1}
+.ttl b{display:block;font-family:var(--font-display);font-size:15px;font-weight:600;letter-spacing:-.015em;line-height:1.3;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;word-break:break-word}
+.ttl small{display:block;color:var(--text-2);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.nums{display:flex;align-items:baseline;justify-content:space-between;margin-top:18px;font-variant-numeric:tabular-nums}
+.nums .pct{font-family:var(--font-display);font-size:34px;font-weight:600;letter-spacing:-.03em}
+.nums .spd{font-size:14px;font-weight:500;color:var(--text-2)}
+.pbar{height:6px;border-radius:6px;background:var(--accent-track);margin-top:8px;overflow:hidden}
+.pbar i{display:block;height:100%;background:var(--accent);border-radius:6px;transition:width .5s cubic-bezier(.2,.8,.2,1)}
+.pbar.paused i{background:var(--text-3)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 18px;margin-top:16px;font-size:12.5px;font-variant-numeric:tabular-nums}
+.grid span{display:block;color:var(--text-3);font-size:11px;font-weight:600;letter-spacing:.02em;text-transform:uppercase}
+.grid b{display:block;font-weight:500;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.details{display:none;margin-top:14px}
+.details.show{display:block}
+.segs{height:12px;margin-top:0}
+.foot{margin-top:auto;display:flex;align-items:center;gap:8px;padding-top:14px}
+.foot .btn{height:32px;padding:0 16px}
+.link{font-size:12.5px;color:var(--accent);font-weight:500;display:flex;align-items:center;gap:4px}
+.link svg{width:13px;height:13px;transition:transform .2s}
+.link.open svg{transform:rotate(180deg)}
+.done{display:none;flex-direction:column;align-items:center;text-align:center;justify-content:center;flex:1}
+.done .ok{width:64px;height:64px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;
+  box-shadow:0 10px 30px rgba(40,167,69,.3);animation:pop .45s cubic-bezier(.2,1.4,.4,1)}
+.done .ok svg{width:30px;height:30px}
+.done.err .ok{background:var(--red);box-shadow:0 10px 30px rgba(229,55,43,.3)}
+.done h2{font-family:var(--font-display);font-size:19px;font-weight:600;margin-top:16px;letter-spacing:-.02em}
+.done p{color:var(--text-2);font-size:12.5px;margin-top:5px;max-width:420px;word-break:break-word;line-height:1.45}
+.done .fname{color:var(--text);font-weight:500;font-size:13.5px;margin-top:10px;max-width:440px;word-break:break-word}
+@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:none;opacity:1}}
+.dont{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);cursor:pointer;margin-right:auto}
+.dont .chk{width:16px;height:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div id="live">
+    <div class="top"><div class="tile" id="tile"></div><div class="ttl"><b id="name">Connecting…</b><small id="src"></small></div></div>
+    <div class="nums"><div class="pct" id="pct">0%</div><div class="spd" id="spd"></div></div>
+    <div class="pbar" id="pbar"><i id="pfill" style="width:0"></i></div>
+    <div class="grid">
+      <div><span>Downloaded</span><b id="gDone">—</b></div>
+      <div><span>Time left</span><b id="gEta">—</b></div>
+      <div><span>Connections</span><b id="gConns">—</b></div>
+      <div><span>Resume</span><b id="gRes">—</b></div>
+    </div>
+    <div class="details" id="details">
+      <div class="segs" id="segs"></div>
+      <div class="segs-cap"><span id="segCap"></span><span id="segRight"></span></div>
+    </div>
+  </div>
+  <div class="done" id="done">
+    <div class="ok" id="okIcon"></div>
+    <h2 id="doneTitle">Download complete</h2>
+    <div class="fname" id="doneName"></div>
+    <p id="doneSub"></p>
+  </div>
+  <div class="foot" id="foot"></div>
+</div>
+<script>const TOKEN = "__TOKEN__";</script>
+<script src="/static/common.js"></script>
+<script>
+const ID = new URLSearchParams(location.search).get("id");
+let D = null, showDetails = false, sigFoot = "", dontShow = false, gone = false;
+const close = () => act("closeProgress",{id:ID});
+
+function foot(d){
+  const sig = d.status + (d.kind==="file") + showDetails + dontShow;
+  if(sig===sigFoot) return; sigFoot = sig;
+  const f = $("#foot"); f.innerHTML = "";
+  const btn = (cls, label, fn) => { const b = el("button","btn "+cls,label); b.onclick = fn; f.append(b); return b; };
+  if(d.status==="Completed"){
+    const dn = el("label","dont",`<span class="chk${dontShow?" on":""}">${I.check}</span>Don't show this again`);
+    dn.onclick = () => { dontShow=!dontShow; act("settings",{settings:{show_complete:!dontShow}}); sigFoot=""; foot(d); };
+    f.append(dn);
+    btn("", "Close", close);
+    btn("", "Show in Folder", () => { act("reveal",{id:ID}); close(); });
+    btn("blue", "Open", () => { act("open",{id:ID}); close(); });
+    return;
+  }
+  if(d.status==="Error"){
+    f.append(el("span","",""));
+    f.lastChild.style.marginRight="auto";
+    btn("", "Close", close);
+    if(d.kind==="file") btn("", "Refresh Link", () => { act("showMain"); close(); });
+    btn("blue", "Retry", () => act("resume",{id:ID}));
+    return;
+  }
+  const t = el("button","link"+(showDetails?" open":""), (showDetails?"Hide":"Show")+" details "+I.chevron);
+  t.onclick = () => { showDetails=!showDetails; $("#details").classList.toggle("show",showDetails); sigFoot=""; foot(d); };
+  t.style.marginRight="auto"; f.append(t);
+  btn("danger", "Cancel", () => { act("remove",{id:ID}); });
+  if(isActive(d)) btn("", "Pause", () => act("pause",{id:ID}));
+  else btn("blue", "Resume", () => act("resume",{id:ID}));
+}
+
+function render(d){
+  const done = d.status==="Completed", err = d.status==="Error";
+  $("#live").style.display = done||err ? "none" : "";
+  $("#done").style.display = done||err ? "flex" : "none";
+  $("#done").classList.toggle("err", err);
+  if(done||err){
+    $("#okIcon").innerHTML = done? I.check : I.x;
+    $("#doneTitle").textContent = done? "Download complete" : "Download failed";
+    $("#doneName").textContent = d.name;
+    $("#doneSub").textContent = done? [fmtBytes(d.size), d.path? d.path.replace(/[\\/][^\\/]*$/,""):""].filter(Boolean).join("  ·  ") : d.error;
+    document.title = done? "Download complete" : "Download failed";
+    foot(d); return;
+  }
+  const t = tileHTML(d); const tile=$("#tile");
+  if(tile._h!==t.html+t.style){ tile._h=t.html+t.style; tile.innerHTML=t.html; tile.style.cssText=t.style; tile.className="tile"+(t.ext?" has-ext":""); }
+  $("#name").textContent = d.name; $("#src").textContent = hostOf(d.url) + (d.kind==="video" ? "  ·  video, "+(d.quality||"best") : "");
+  const pct = d.progress||0;
+  $("#pct").textContent = d.status==="Connecting" ? "…" : (pct<10? pct.toFixed(1):Math.floor(pct))+"%";
+  $("#spd").textContent = isActive(d) && d.speed ? fmtSpeed(d.speed) : ({Paused:"Paused",Queued:"Waiting in queue",Connecting:"Connecting…",Finishing:"Finishing up…"}[d.status]||"");
+  $("#pbar").className = "pbar"+(isActive(d)?"":" paused"); $("#pfill").style.width = pct+"%";
+  $("#gDone").textContent = d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done);
+  $("#gEta").textContent = isActive(d)? (fmtEta(d.eta).replace(" left","")||"—") : "—";
+  $("#gConns").textContent = isActive(d)? `${d.conns} active` : `${d.maxConns} max`;
+  $("#gRes").textContent = d.resumable? "Supported" : "Not supported";
+  const segs = d.segments||[];
+  $("#segs").innerHTML = (segs.length? segs : [[0,1,pct/100]]).map(([a,b,p])=>`<div class="s" style="left:${a*100}%;width:${(b-a)*100}%"><i style="width:${b>a?Math.min(100,(p-a)/(b-a)*100):0}%"></i></div>`).join("");
+  $("#segCap").textContent = segs.length>1? `${segs.length} parts` : "Single stream";
+  $("#segRight").textContent = fmtBytes(d.done)+" / "+fmtBytes(d.size);
+  document.title = `${Math.floor(pct)}% — ${d.name}`;
+  foot(d);
+}
+
+async function tick(){
+  try{
+    const r = await api("/api/item?id="+encodeURIComponent(ID));
+    if(r.gone){ if(!gone){ gone=true; close(); } return; }
+    D = r.item; dontShow = !r.showComplete; render(D);
+  }catch(e){}
+  setTimeout(tick, 500);
+}
+window.tornadoRefresh = () => { sigFoot=""; };
+document.addEventListener("keydown", e => { if(e.key==="Escape") close(); });
+tick();
+</script>
+</body>
+</html>

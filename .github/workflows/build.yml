@@ -1,0 +1,69 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+
+      - name: Version
+        id: v
+        shell: pwsh
+        run: |
+          $v = if ("${{ github.ref_type }}" -eq "tag") { "${{ github.ref_name }}".TrimStart("v") } else { "2.0.2-dev.${{ github.run_number }}" }
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Vet
+        shell: pwsh
+        run: |
+          cd app; go mod tidy; go vet ./... ; cd ..
+          cd setup; New-Item payload.zip -ItemType File -Force | Out-Null; go mod tidy; go vet ./...
+
+      - name: Build installer
+        shell: pwsh
+        run: ./scripts/build.ps1 -Version ${{ steps.v.outputs.version }}
+
+      - name: Smoke test (app starts, serves its UI, quits)
+        shell: pwsh
+        run: |
+          $p = Start-Process dist\Tornado\Tornado.exe -ArgumentList "--background" -PassThru
+          Start-Sleep 6
+          $r = Invoke-WebRequest -UseBasicParsing -Headers @{ "X-Tornado-Ext" = "1" } http://127.0.0.1:47321/ping
+          Write-Host $r.Content
+          if ($r.Content -notmatch '"app":"Tornado"') { throw "ping failed" }
+          Invoke-WebRequest -UseBasicParsing -Method Post -Headers @{ "X-Tornado-Ext" = "1" } http://127.0.0.1:47321/quit | Out-Null
+          Start-Sleep 3
+          if (-not $p.HasExited) { Stop-Process $p -Force }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tornado-${{ steps.v.outputs.version }}
+          path: |
+            dist/Tornado-Setup-*.exe
+            dist/tornado-extension-*.zip
+            dist/SHA256SUMS.txt
+
+      - name: Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Tornado-Setup-*.exe
+            dist/tornado-extension-*.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true

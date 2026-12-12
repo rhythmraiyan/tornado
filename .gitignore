@@ -1,0 +1,9 @@
+dist/
+.cache/
+setup/payload.zip
+*.exe
+!third_party/**
+go.sum.bak
+*.log
+.DS_Store
+Thumbs.db

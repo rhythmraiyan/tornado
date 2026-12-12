@@ -1,0 +1,17 @@
+Tornado 2.0 — third-party components
+====================================
+
+Tornado bundles these programs, unmodified, in the "bin" folder:
+
+yt-dlp — video downloading engine
+  License: The Unlicense (public domain). https://github.com/yt-dlp/yt-dlp
+
+Deno — JavaScript runtime used by yt-dlp for YouTube
+  License: MIT. Copyright the Deno authors. https://github.com/denoland/deno
+
+FFmpeg — video/audio merging and conversion (GPL build from yt-dlp/FFmpeg-Builds)
+  License: GNU General Public License v3. https://ffmpeg.org/legal.html
+  Source code: https://github.com/FFmpeg/FFmpeg and https://github.com/yt-dlp/FFmpeg-Builds
+
+Tornado's own window uses Microsoft Edge WebView2 and the go-webview2 library (MIT),
+and fyne.io/systray (Apache 2.0).

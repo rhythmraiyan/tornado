@@ -1,0 +1,614 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tornado</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/static/base.css">
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><div class="mark" id="markSmall"></div><b>Tornado</b></div>
+    <div id="navLib"></div>
+    <div class="group-label">Categories</div>
+    <div id="navCat"></div>
+    <div class="group-label">Tools</div>
+    <button class="nav" id="navSched"><span data-i="calendar"></span><span>Scheduler</span><span class="count" id="schedBadge"></span></button>
+    <button class="nav" id="navGrab"><span data-i="grab"></span><span>Grab Links</span></button>
+    <button class="nav" id="navBrowser"><span data-i="browser"></span><span>Browser Extension</span></button>
+    <div class="side-foot">
+      <div class="speed-now"><b id="totSpeed">0</b><span id="totUnit">KB/s</span></div>
+      <small id="totSub">Idle</small>
+      <div class="foot-links">
+        <button id="btnFolder" title="Open downloads folder"></button>
+        <button id="btnSettings" title="Settings"></button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="head">
+      <div><h1 id="title">All Downloads</h1><p id="subtitle">&nbsp;</p></div>
+      <div class="tools">
+        <label class="search"><span id="icSearch"></span><input id="q" placeholder="Search" spellcheck="false"></label>
+        <button class="icon-btn" id="btnPauseAll" title="Pause all"></button>
+        <button class="icon-btn" id="btnResumeAll" title="Resume all"></button>
+        <button class="icon-btn" id="btnAfter" title="When downloads finish…"></button>
+        <button class="primary" id="btnAdd"><span id="icPlus"></span>Add</button>
+      </div>
+    </div>
+    <div class="scroll" id="scroll">
+      <div id="banners"></div>
+      <div class="list" id="list"></div>
+      <div class="empty" id="empty" style="display:none">
+        <div class="big" id="markBig"></div>
+        <h2 id="emptyTitle">No downloads yet</h2>
+        <p id="emptyText"></p>
+        <div style="display:flex;gap:8px">
+          <button class="primary" id="btnAdd2"><span id="icPlus2"></span>Add Download</button>
+          <button class="btn" id="btnSetupExt" style="padding:0 16px;height:32px;border-radius:999px">Set up browser</button>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <aside class="insp" id="insp"><div class="insp-in" id="inspIn"></div></aside>
+</div>
+
+<!-- when-done popover -->
+<div class="pop" id="popAfter">
+  <small>When all downloads finish</small>
+  <button class="opt" data-a="nothing"><span>Do nothing</span><span class="tick" data-i="check"></span></button>
+  <button class="opt" data-a="exit"><span>Quit Tornado</span><span class="tick" data-i="check"></span></button>
+  <button class="opt" data-a="sleep"><span>Put the PC to sleep</span><span class="tick" data-i="check"></span></button>
+  <button class="opt" data-a="shutdown"><span>Shut down the PC</span><span class="tick" data-i="check"></span></button>
+</div>
+
+<!-- add sheet -->
+<div class="veil" id="vAdd"><div class="sheet">
+  <h2>New Download</h2>
+  <p class="lead">Paste one or more links — one per line.</p>
+  <div class="field">
+    <div class="seg-ctl" id="addKind"><button data-k="file" class="on">File</button><button data-k="video">Video</button></div>
+  </div>
+  <div class="field"><textarea class="in" id="addUrls" placeholder="https://" spellcheck="false"></textarea>
+    <div class="hint" id="addHint"></div></div>
+  <div class="field" id="qualityField" style="display:none">
+    <label>Quality</label>
+    <div class="seg-ctl" id="addQuality">
+      <button data-q="best" class="on">Best</button><button data-q="1080p">1080p</button><button data-q="720p">720p</button><button data-q="480p">480p</button><button data-q="audio">MP3</button>
+    </div>
+  </div>
+  <div class="field"><label>Connections per file</label>
+    <div class="slider"><input type="range" min="1" max="32" id="addConns"><b id="addConnsV">8</b></div></div>
+  <div class="field"><label>Save to</label>
+    <div class="row2"><div class="folder"><span id="icFolderA"></span><span id="addFolder"></span><em id="addFolderNote"></em></div>
+    <button class="btn" id="addPick" style="padding:0 14px">Change…</button></div></div>
+  <div class="sheet-foot">
+    <button class="btn" id="addLater" style="margin-right:auto">Add Paused</button>
+    <button class="btn" data-close>Cancel</button><button class="btn blue" id="addGo">Download</button></div>
+</div></div>
+
+<!-- settings sheet -->
+<div class="veil" id="vSet"><div class="sheet wide">
+  <h2>Settings</h2>
+  <div class="tabs" id="setTabs">
+    <button data-t="general" class="on">General</button><button data-t="downloads">Downloads</button><button data-t="browser">Browser</button><button data-t="video">Video</button><button data-t="network">Network</button>
+  </div>
+  <div class="scrollable">
+  <div class="tabpane on" data-t="general">
+    <div class="prefs">
+      <div class="pref"><div class="t"><div>Download folder</div><small id="setFolder"></small></div><button class="btn" id="setPick" style="padding:0 12px">Change…</button></div>
+      <div class="pref"><div class="t"><div>Sort into category folders</div><small>Video, Music, Documents, Compressed, Programs, Images</small></div><div class="switch" data-key="categorize"></div></div>
+    </div>
+    <div class="prefs">
+      <div class="pref"><div class="t"><div>Start Tornado with Windows</div><small>Runs quietly in the system tray, ready to catch downloads.</small></div><div class="switch" data-key="start_with_windows"></div></div>
+      <div class="pref"><div class="t"><div>Keep running in the tray when closed</div><small>The close button hides the window instead of quitting.</small></div><div class="switch" data-key="close_to_tray"></div></div>
+      <div class="pref"><div class="t"><div>Show a progress window for each download</div><small>A small window with speed, parts and controls.</small></div><div class="switch" data-key="show_progress"></div></div>
+      <div class="pref"><div class="t"><div>Show “Download complete” window</div><small>With Open and Show in folder buttons.</small></div><div class="switch" data-key="show_complete"></div></div>
+      <div class="pref"><div class="t"><div>Play sounds</div><small>When a download finishes or fails.</small></div><div class="switch" data-key="sounds"></div></div>
+      <div class="pref"><div class="t"><div>Watch clipboard for links</div><small>Offers to download when you copy a file or video link.</small></div><div class="switch" data-key="clipboard_monitor"></div></div>
+    </div>
+  </div>
+  <div class="tabpane" data-t="downloads">
+    <div class="prefs">
+      <div class="pref"><div class="t"><div>Connections per file</div><small>Each file is split into this many parts. 8–16 is ideal.</small></div>
+        <div class="stepper" data-key="connections" data-min="1" data-max="32"><button>−</button><b></b><button>+</button></div></div>
+      <div class="pref"><div class="t"><div>Downloads at the same time</div><small>The rest wait in the queue.</small></div>
+        <div class="stepper" data-key="max_active" data-min="1" data-max="20"><button>−</button><b></b><button>+</button></div></div>
+      <div class="pref"><div class="t"><div>Speed limit</div><small>KB/s for all downloads together. 0 = unlimited.</small></div>
+        <input class="mini" id="setLimit" type="number" min="0" step="100"></div>
+    </div>
+  </div>
+  <div class="tabpane" data-t="browser">
+    <div class="prefs">
+      <div class="pref"><div class="t"><div>Take over browser downloads</div><small>The Tornado extension sends downloads here.</small></div><div class="switch" data-key="browser_integration"></div></div>
+      <div class="pref"><div class="t"><div>Browser extension</div><small>Chrome, Edge, Brave and Firefox.</small></div><button class="btn" id="setExt" style="padding:0 12px">Set Up…</button></div>
+    </div>
+    <div class="field"><label>File types to catch</label><textarea class="in small" id="setTypes" spellcheck="false"></textarea>
+      <div class="hint">Extensions separated by spaces. Other files stay in the browser.</div></div>
+    <div class="field"><label>Never catch downloads from these sites</label><textarea class="in small" id="setSites" spellcheck="false" placeholder="example.com  drive.google.com"></textarea></div>
+  </div>
+  <div class="tabpane" data-t="video">
+    <div class="prefs">
+      <div class="pref"><div class="t"><div>Default quality</div><small>Used by the browser button and the clipboard.</small></div>
+        <select class="mini" id="setQuality"><option value="best">Best</option><option value="1080p">1080p</option><option value="720p">720p</option><option value="480p">480p</option><option value="audio">Audio (MP3)</option></select></div>
+      <div class="pref"><div class="t"><div>Prefer MP4 that plays everywhere</div><small>H.264 video + AAC audio. Turn off for 4K/8K (VP9/AV1).</small></div><div class="switch" data-key="compatible_video"></div></div>
+      <div class="pref"><div class="t"><div>Use my browser's login</div><small>Fixes "confirm you're not a bot" and private videos. Firefox works best; close Chrome/Edge first.</small></div>
+        <select class="mini" id="setCookies"><option value="">Off</option><option value="firefox">Firefox</option><option value="edge">Edge</option><option value="chrome">Chrome</option><option value="brave">Brave</option></select></div>
+      <div class="pref"><div class="t"><div>Video engine</div><small id="setEngine">yt-dlp · Deno · FFmpeg</small></div><button class="btn" id="setUpdate" style="padding:0 12px">Update</button></div>
+    </div>
+    <div class="hint">Sites change often. If a video stops downloading, press Update.</div>
+  </div>
+  <div class="tabpane" data-t="network">
+    <div class="field"><label>Proxy</label>
+      <div class="seg-ctl" id="setProxy"><button data-p="system">Use Windows setting</button><button data-p="none">No proxy</button><button data-p="manual">Manual</button></div></div>
+    <div class="field" id="proxyField"><input class="in" id="setProxyURL" placeholder="http://127.0.0.1:8080  or  socks5://127.0.0.1:1080" spellcheck="false">
+      <div class="hint">Applies to new connections immediately.</div></div>
+  </div>
+  </div>
+  <div class="hint" id="setVer" style="text-align:center;margin-top:14px"></div>
+  <div class="sheet-foot"><button class="btn blue" data-close style="padding:0 22px">Done</button></div>
+</div></div>
+
+<!-- scheduler sheet -->
+<div class="veil" id="vSched"><div class="sheet">
+  <h2>Scheduler</h2>
+  <p class="lead">Download overnight or when the internet is free.</p>
+  <div class="prefs">
+    <div class="pref"><div class="t"><div>Use the scheduler</div><small id="schedSummary"></small></div><div class="switch" id="schOn"></div></div>
+    <div class="pref"><div class="t"><div>Start downloads at</div><small>Resumes everything that's queued or paused.</small></div><input class="in time" type="time" id="schStart"></div>
+    <div class="pref"><div class="t"><div>Pause downloads at</div><small>Leave empty to keep going until done.</small></div><input class="in time" type="time" id="schStop"></div>
+    <div class="pref"><div class="t"><div>Days</div><small>None selected = every day.</small></div>
+      <div class="days" id="schDays"><button data-d="0">S</button><button data-d="1">M</button><button data-d="2">T</button><button data-d="3">W</button><button data-d="4">T</button><button data-d="5">F</button><button data-d="6">S</button></div></div>
+    <div class="pref"><div class="t"><div>When scheduled downloads finish</div></div>
+      <select class="mini" id="schAfter"><option value="nothing">Do nothing</option><option value="exit">Quit Tornado</option><option value="sleep">Sleep</option><option value="shutdown">Shut down</option></select></div>
+  </div>
+  <div class="hint">Tornado must be running (it starts with Windows by default).</div>
+  <div class="sheet-foot"><button class="btn blue" data-close style="padding:0 22px">Done</button></div>
+</div></div>
+
+<!-- grab sheet -->
+<div class="veil" id="vGrab"><div class="sheet wide">
+  <h2>Grab Links</h2>
+  <p class="lead" id="grabLead">Find every downloadable file on a web page.</p>
+  <div class="inline-input"><input class="in" id="grabURL" placeholder="https://example.com/files" spellcheck="false"><button class="btn blue" id="grabGo" style="padding:0 16px">Find Files</button></div>
+  <div class="chips" id="grabChips"></div>
+  <div class="grab-list" id="grabList" style="display:none"></div>
+  <div class="hint" id="grabHint"></div>
+  <div class="sheet-foot"><button class="btn" id="grabAll" style="margin-right:auto">Select All</button><button class="btn" data-close>Cancel</button><button class="btn blue" id="grabDl">Download</button></div>
+</div></div>
+
+<!-- refresh sheet -->
+<div class="veil" id="vRef"><div class="sheet">
+  <h2>Refresh Link</h2>
+  <p class="lead">The download keeps everything it already has and continues from a new address.</p>
+  <div class="field"><label>Paste the new link</label><input class="in" id="refURL" placeholder="https://" spellcheck="false"><div class="hint" id="refHint"></div></div>
+  <div class="field"><label>Or catch it from the browser</label>
+    <div class="hint" style="margin-top:0">Tornado opens the page. Start the same download again and Tornado picks up the fresh link automatically.</div></div>
+  <div class="sheet-foot"><button class="btn" id="refCatch" style="margin-right:auto">Open Page &amp; Catch</button><button class="btn" data-close>Cancel</button><button class="btn blue" id="refGo">Use Link</button></div>
+</div></div>
+
+<!-- remove sheet -->
+<div class="veil" id="vDel"><div class="sheet" style="width:400px">
+  <h2>Remove download?</h2>
+  <p class="lead" id="delName"></p>
+  <div class="sheet-foot" style="flex-wrap:wrap">
+    <button class="btn" data-close>Cancel</button>
+    <button class="btn" id="delList">Remove from List</button>
+    <button class="btn danger" id="delFile">Delete File</button>
+  </div>
+</div></div>
+
+<div class="toasts" id="toasts"></div>
+<div class="drop" id="drop">Drop to download</div>
+
+<script>const TOKEN = "__TOKEN__";</script>
+<script src="/static/common.js"></script>
+<script>
+const LIB = [["all","All Downloads","all"],["active","Downloading","active"],["queued","Queued & Paused","queue"],["completed","Completed","done"],["error","Failed","err"]];
+const CATS = ["Video","Music","Documents","Compressed","Programs","Images","Other"];
+let S = null, filter = "all", query = "", selected = null, evSeq = -1, rows = new Map(), clipShownFor = null, grabShown = null;
+
+/* ---------- static chrome */
+$$("[data-i]").forEach(n => n.innerHTML = I[n.dataset.i]);
+$("#markSmall").innerHTML = I.logo; $("#markBig").innerHTML = I.logo; $("#markBig").firstChild.style.width="36px";
+$("#icSearch").innerHTML = I.search; $("#icPlus").innerHTML = I.plus; $("#icPlus2").innerHTML = I.plus;
+$("#btnPauseAll").innerHTML = I.pauseAll; $("#btnResumeAll").innerHTML = I.playAll; $("#btnAfter").innerHTML = I.moon; $("#icFolderA").innerHTML = I.folder;
+$("#btnFolder").innerHTML = I.folder+"Folder"; $("#btnSettings").innerHTML = I.gear+"Settings";
+function navBtn(key, label, icon){
+  const b = el("button","nav", I[icon] + `<span>${label}</span><span class="count"></span>`);
+  b.dataset.f = key; b.onclick = () => { filter = key; selected = null; render(); }; return b;
+}
+LIB.forEach(([k,l,i]) => $("#navLib").append(navBtn(k,l,i)));
+CATS.forEach(c => $("#navCat").append(navBtn("cat:"+c,c,c)));
+$("#emptyText").textContent = "Downloads from your browser appear here automatically. You can also copy a link, drop one here, or click Add.";
+
+/* ---------- list */
+function matches(d){
+  if(query && !(d.name+" "+d.url).toLowerCase().includes(query)) return false;
+  if(filter==="all") return true;
+  if(filter==="active") return isActive(d);
+  if(filter==="queued") return d.status==="Queued"||d.status==="Paused";
+  if(filter==="completed") return d.status==="Completed";
+  if(filter==="error") return d.status==="Error";
+  if(filter.startsWith("cat:")) return d.category===filter.slice(4);
+  return true;
+}
+function metaText(d){
+  if(d.awaitRefresh) return "Waiting for a fresh link from your browser…";
+  switch(d.status){
+    case "Downloading": return [d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done), fmtSpeed(d.speed), fmtEta(d.eta)].filter(Boolean).join("  ·  ");
+    case "Connecting": return "Connecting…";
+    case "Finishing": return "Finishing up…";
+    case "Queued": return "Waiting in queue" + (d.size>0? "  ·  "+fmtBytes(d.size):"");
+    case "Paused": return "Paused" + (d.size>0? `  ·  ${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : "") + (d.size>0 && !d.resumable ? "  ·  will restart":"");
+    case "Completed": return [fmtBytes(d.size), ago(d.finished)].filter(Boolean).join("  ·  ");
+    case "Error": return d.error || "Something went wrong";
+  } return d.status;
+}
+function buildRow(d){
+  const r = el("div","row");
+  r.innerHTML = `<div class="tile"></div><div class="info"><div class="name"></div><div class="meta"></div><div class="bar"><i></i></div></div><div class="acts"></div>`;
+  r.onclick = e => { if(e.target.closest(".acts")) return; selected = selected===d.id ? null : d.id; render(); };
+  r.ondblclick = e => { if(e.target.closest(".acts")) return; const x = byId(d.id); if(!x) return;
+    if(x.status==="Completed") act("open",{id:x.id}); else act("showProgress",{id:x.id}); };
+  r._k = {}; return r;
+}
+function setIf(r, key, val, fn){ if(r._k[key]!==val){ r._k[key]=val; fn(val); } }
+function updateRow(r, d){
+  const t = tileHTML(d);
+  setIf(r,"tile",t.html+t.style, () => { const n=r.querySelector(".tile"); n.innerHTML=t.html; n.style.cssText=t.style; n.classList.toggle("has-ext",!!t.ext); });
+  setIf(r,"name",d.name, v => r.querySelector(".name").textContent=v);
+  const m = metaText(d);
+  setIf(r,"meta",m+d.status, () => { const n=r.querySelector(".meta"); n.textContent=m; n.classList.toggle("err", d.status==="Error"); });
+  const showBar = d.status!=="Completed";
+  setIf(r,"bar",`${showBar}|${d.progress}|${d.status}`, () => {
+    const b=r.querySelector(".bar"); b.style.display=showBar?"":"none";
+    b.className="bar"+(d.status==="Paused"||d.status==="Queued"?" paused":"")+(d.status==="Error"?" err":"");
+    b.firstChild.style.width=(d.status==="Error"&&!d.progress?100:d.progress)+"%";
+  });
+  setIf(r,"acts",d.status+d.awaitRefresh, () => {
+    const a=r.querySelector(".acts"); a.innerHTML="";
+    const add=(icon,title,fn,cls="")=>{ const b=el("button","round "+cls,I[icon]); b.title=title; b.onclick=e=>{e.stopPropagation();fn()}; a.append(b); };
+    if(isActive(d)) add("pause","Pause",()=>act("pause",{id:d.id}));
+    else if(d.status==="Error" && d.kind==="file") add("refresh","Refresh link",()=>openRefresh(d.id),"accent");
+    else if(d.status!=="Completed") add("play","Resume",()=>act("resume",{id:d.id}),"accent");
+    if(d.status==="Completed") add("open","Open",()=>act("open",{id:d.id}),"accent");
+    add("reveal","Show in folder",()=>act("reveal",{id:d.id}));
+    add("x","Remove",()=>askRemove(d.id));
+  });
+  r.classList.toggle("sel", selected===d.id);
+}
+const byId = id => S && S.downloads.find(d => d.id===id);
+
+function render(){
+  if(!S) return;
+  const items = S.downloads.slice().reverse().filter(matches);
+  const list = $("#list"), keep = new Set();
+  items.forEach((d,i) => {
+    let r = rows.get(d.id); if(!r){ r = buildRow(d); r.dataset.id=d.id; rows.set(d.id,r); }
+    updateRow(r,d); keep.add(d.id);
+    if(list.children[i]!==r) list.insertBefore(r, list.children[i]||null);
+  });
+  [...list.children].forEach(c => { if(!keep.has(c.dataset.id)) c.remove(); });
+  for(const id of [...rows.keys()]) if(!S.downloads.find(d=>d.id===id)) rows.delete(id);
+  list.style.display = items.length? "" : "none";
+  $("#empty").style.display = items.length? "none":"";
+  const total = S.downloads.length;
+  $("#emptyTitle").textContent = total? (query? "No results" : "Nothing here") : "No downloads yet";
+  $("#emptyText").textContent = total? (query? "Try a different search." : "Downloads in this list will appear here.") :
+    "Downloads from your browser appear here automatically. You can also copy a link, drop one here, or click Add.";
+  $("#btnAdd2").parentElement.style.display = total? "none":"flex";
+
+  const counts = {all:total, active:0, queued:0, completed:0, error:0};
+  CATS.forEach(c=>counts["cat:"+c]=0);
+  S.downloads.forEach(d=>{ if(isActive(d))counts.active++; if(d.status==="Queued"||d.status==="Paused")counts.queued++;
+    if(d.status==="Completed")counts.completed++; if(d.status==="Error")counts.error++; counts["cat:"+d.category]++; });
+  $$(".nav[data-f]").forEach(b=>{ const k=b.dataset.f; b.classList.toggle("on",k===filter);
+    b.querySelector(".count").textContent = counts[k]||""; if(k.startsWith("cat:")||k==="error") b.style.display = counts[k]? "":"none"; });
+  $("#title").textContent = (LIB.find(x=>x[0]===filter)||[0,filter.slice(4)])[1];
+  const a = counts.active;
+  $("#subtitle").textContent = a ? `${a} active  ·  ${fmtSpeed(S.totalSpeed)}` : `${items.length} ${items.length===1?"item":"items"}`;
+  const sp = fmtSpeed(S.totalSpeed).split(" ");
+  $("#totSpeed").textContent = sp[0]; $("#totUnit").textContent = sp[1];
+  $("#totSub").textContent = a ? `${a} downloading` + (counts.queued? `, ${counts.queued} waiting`:"") : (counts.queued? `${counts.queued} waiting`:"Idle");
+  $("#btnAfter").classList.toggle("armed", S.settings.after_all && S.settings.after_all!=="nothing");
+  $("#schedBadge").textContent = S.settings.schedule.enabled ? (S.settings.schedule.startAt||"On") : "";
+  renderBanners();
+  renderInspector();
+}
+
+function renderBanners(){
+  const b = $("#banners"); b.innerHTML = "";
+  const after = S.settings.after_all;
+  if(after && after!=="nothing"){
+    const label = {exit:"Tornado will quit", sleep:"Your PC will go to sleep", shutdown:"Your PC will shut down"}[after];
+    const n = el("div","banner", I.moon+`<span class="grow">${label} when all downloads finish.</span>`);
+    const c = el("button","", "Cancel"); c.onclick = () => saveSet({after_all:"nothing"}); n.append(c); b.append(n);
+  }
+  if(S.downloads.some(d=>d.awaitRefresh)){
+    const n = el("div","banner", I.refresh+`<span class="grow">Waiting for a fresh link — start the same download again in your browser.</span>`);
+    const c = el("button","", "Stop waiting"); c.onclick = () => S.downloads.filter(d=>d.awaitRefresh).forEach(d=>act("cancelRefresh",{id:d.id})); n.append(c); b.append(n);
+  }
+}
+
+function renderInspector(){
+  const d = selected && byId(selected), box = $("#insp");
+  if(!d){ box.classList.remove("open"); return; }
+  box.classList.add("open");
+  const t = tileHTML(d), segs = d.segments||[];
+  const facts = [
+    ["Status", d.status==="Error"?"Failed":d.status],
+    ["Size", d.size>0? fmtBytes(d.size) : "Unknown"],
+    ["Downloaded", fmtBytes(d.done)],
+    ...(isActive(d)? [["Speed", fmtSpeed(d.speed)],["Time left", fmtEta(d.eta).replace(" left","")||"—"],["Connections", `${d.conns} of ${d.maxConns}`]] : []),
+    ["Resume support", d.resumable? "Yes":"No"],
+    ["Added", ago(d.added)],
+    ["Location", d.path || d.folder],
+    ...(d.sha256? [["SHA-256", d.sha256]] : []),
+  ];
+  const segHTML = segs.map(([a,b,p])=>`<div class="s" style="left:${a*100}%;width:${(b-a)*100}%"><i style="width:${b>a?Math.min(100,(p-a)/(b-a)*100):0}%"></i></div>`).join("");
+  const sig = JSON.stringify([d.id,d.status,Math.round(d.progress*10),d.conns,Math.round(d.speed/1e4),d.sha256,d.name,d.error,segs.length,d.awaitRefresh]);
+  if(box._sig===sig) return; box._sig = sig;
+  $("#inspIn").innerHTML = `
+    <div class="insp-top"><button class="round" id="iClose">${I.x}</button></div>
+    <div class="tile${t.ext?" has-ext":""}" style="${t.style}">${t.html}</div>
+    <h3></h3><div class="sub">${d.category}${d.kind==="video"?" · "+(d.quality||"best"):""}</div>
+    ${d.status==="Completed" ? "" : `<div class="big-pct">${d.progress.toFixed(d.progress<10?1:0)}%</div>
+      <div class="segs">${segHTML || `<div class="s" style="left:0;width:100%"><i style="width:${d.progress}%"></i></div>`}</div>
+      <div class="segs-cap"><span>${segs.length>1? segs.length+" parts":"Single stream"}</span><span>${fmtBytes(d.done)} / ${fmtBytes(d.size)}</span></div>`}
+    <div class="facts">${facts.map(()=>`<div class="fact"><span></span><b></b></div>`).join("")}</div>
+    <div class="url-box"></div>
+    <div class="insp-acts" id="iActs"></div>`;
+  $("#inspIn h3").textContent = d.name;
+  $("#inspIn .url-box").textContent = d.url;
+  [...$("#inspIn .facts").children].forEach((f,i)=>{ f.querySelector("span").textContent=facts[i][0]; const b=f.querySelector("b"); b.textContent=facts[i][1]; b.title=facts[i][1]; });
+  if(d.status==="Error"){ const e=el("div","hint"); e.style.color="var(--red)"; e.textContent=d.error; $("#inspIn .facts").after(e); }
+  $("#iClose").onclick = () => { selected=null; render(); };
+  const A = $("#iActs"), add=(cls,icon,label,fn)=>{ const b=el("button","btn "+cls,I[icon]+label); b.onclick=fn; A.append(b); };
+  if(d.status==="Completed") add("blue wide","open","Open",()=>act("open",{id:d.id}));
+  else if(isActive(d)) add("wide","pause","Pause",()=>act("pause",{id:d.id}));
+  else add("blue wide","play","Resume",()=>act("resume",{id:d.id}));
+  add("","reveal","Show",()=>act("reveal",{id:d.id}));
+  if(d.status!=="Completed") add("","window","Window",()=>act("showProgress",{id:d.id}));
+  else add("","hash","Checksum",()=>{ act("hash",{id:d.id}); toast({icon:"hash",color:"var(--accent)",title:"Calculating SHA-256…",sub:d.name}); });
+  if(d.kind==="file" && d.status!=="Completed") add("","refresh","Refresh Link",()=>openRefresh(d.id));
+  add("","restart","Restart",()=>act("restart",{id:d.id}));
+  if(d.sha256) add("","copy","Copy Hash",()=>{ act("copy",{text:d.sha256}); toast({icon:"check",color:"var(--green)",title:"SHA-256 copied"}); });
+  add("danger wide","trash","Remove…",()=>askRemove(d.id));
+}
+
+/* ---------- toasts */
+function toast({icon, color, title, sub, go, goLabel, sticky, key}){
+  if(key && document.querySelector(`.toast[data-key="${CSS.escape(key)}"]`)) return;
+  const t = el("div","toast"); if(key) t.dataset.key=key;
+  t.innerHTML = `<div class="ic" style="background:${color}">${I[icon]}</div><div class="tx"><b></b><small></small></div>`;
+  t.querySelector("b").textContent = title; t.querySelector("small").textContent = sub||"";
+  if(go){ const g=el("button","go",goLabel); g.onclick=()=>{go(); t.remove();}; t.append(g); }
+  const x=el("button","x",I.x); x.onclick=()=>{ t.remove(); if(t._onclose) t._onclose(); }; t.append(x);
+  $("#toasts").append(t);
+  if(!sticky) setTimeout(()=>t.remove(), 4500);
+  return t;
+}
+function handleEvents(st){
+  if(evSeq<0){ evSeq = st.eventSeq; return; }
+  for(const e of st.events||[]){
+    if(e.type==="done" && !st.settings.show_complete) toast({icon:"check",color:"var(--green)",title:"Download complete",sub:e.text,goLabel:"Open",go:()=>act("open",{id:e.id})});
+    else if(e.type==="error") toast({icon:"err",color:"var(--red)",title:"Download failed",sub:e.text,goLabel:"Retry",go:()=>act("resume",{id:e.id})});
+    else if(e.type==="refreshed") toast({icon:"refresh",color:"var(--green)",title:"Link refreshed — continuing",sub:e.text});
+    else if(e.type==="sched") toast({icon:"calendar",color:"var(--accent)",title:e.text});
+    else if(e.type==="after") toast({icon:"moon",color:"var(--accent)",title:{exit:"Quitting Tornado…",sleep:"Going to sleep…",shutdown:"Shutting down in 1 minute…"}[e.text]||e.text});
+  }
+  evSeq = st.eventSeq;
+  const c = st.clipboard;
+  if(c && clipShownFor!==c.url){
+    clipShownFor = c.url;
+    $$('.toast[data-key^="clip:"]').forEach(n=>n.remove());
+    const t = toast({icon:c.video?"Video":"link",color:"var(--accent)",title:c.video?"Video link copied":"Link copied",sub:c.url,sticky:true,key:"clip:"+c.url,
+      goLabel:"Download",go:()=>act("add",{urls:c.url,video:c.video,showWindow:true}).then(()=>act("dismissClipboard"))});
+    if(t) t._onclose = () => act("dismissClipboard");
+  }
+  if(st.grab && st.grab.length && grabShown!==st.grab){ grabShown = st.grab; openGrab(st.grab, st.grabPage); act("dismissGrab"); }
+}
+
+async function poll(){
+  try{ const st = await api("/api/state?since="+Math.max(0,evSeq)); handleEvents(st); S = st; render(); }catch(e){}
+  setTimeout(poll, 600);
+}
+
+/* ---------- sheets */
+function openSheet(id){ $$(".pop.show").forEach(p=>p.classList.remove("show")); const v=$(id); v.classList.add("show"); requestAnimationFrame(()=>v.classList.add("vis")); }
+function closeSheet(v){ v.classList.remove("vis"); setTimeout(()=>v.classList.remove("show"),200); }
+$$(".veil").forEach(v=>{ v.addEventListener("mousedown",e=>{ if(e.target===v) closeSheet(v); });
+  v.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>closeSheet(v)); });
+
+let addState = {kind:"file", quality:"best", folder:null};
+function openAdd(prefill){
+  if(!S) return;
+  addState = {kind:"file", quality:S.settings.video_quality||"best", folder:null};
+  $("#addUrls").value = prefill||"";
+  $("#addConns").value = S.settings.connections; $("#addConnsV").textContent = S.settings.connections;
+  if(prefill && /youtu|facebook|fb\.watch|instagram|tiktok|vimeo|twitter|x\.com|dailymotion|\.m3u8|\.mpd/i.test(prefill)) addState.kind="video";
+  syncAdd(); openSheet("#vAdd"); setTimeout(()=>$("#addUrls").focus(),60);
+}
+function syncAdd(){
+  $$("#addKind button").forEach(b=>b.classList.toggle("on",b.dataset.k===addState.kind));
+  $$("#addQuality button").forEach(b=>b.classList.toggle("on",b.dataset.q===addState.quality));
+  $("#qualityField").style.display = addState.kind==="video"?"":"none";
+  $("#addFolder").textContent = addState.folder || S.settings.folder; $("#addFolder").title = $("#addFolder").textContent;
+  $("#addFolderNote").textContent = !addState.folder && S.settings.categorize ? "Sorted by type" : "";
+  $("#addPick").style.display = S.native? "":"none";
+  $("#addHint").style.color=""; $("#addHint").textContent = addState.kind==="video" ? "YouTube, Facebook, Instagram, TikTok, X, Vimeo, streams (m3u8) and 1,800+ more sites." : "";
+}
+$("#addKind").onclick = e => { const b=e.target.closest("button"); if(b){ addState.kind=b.dataset.k; syncAdd(); } };
+$("#addQuality").onclick = e => { const b=e.target.closest("button"); if(b){ addState.quality=b.dataset.q; syncAdd(); } };
+$("#addConns").oninput = e => $("#addConnsV").textContent = e.target.value;
+const VIDEO_RE = /youtu|facebook\.com|fb\.watch|instagram|tiktok|vimeo|twitter\.com|x\.com\/|dailymotion|twitch\.tv|\.m3u8|\.mpd/i;
+$("#addUrls").addEventListener("input", () => { const v = $("#addUrls").value; const want = VIDEO_RE.test(v) ? "video" : (/https?:\/\//.test(v) ? "file" : addState.kind);
+  if (want !== addState.kind) { addState.kind = want; syncAdd(); } });
+$("#addPick").onclick = async () => { const r = await act("pickFolder",{current:addState.folder||S.settings.folder}); if(r.folder){ addState.folder=r.folder; syncAdd(); } };
+async function doAdd(paused){
+  const urls = $("#addUrls").value;
+  const r = await act("add",{urls, video:addState.kind==="video", quality:addState.quality, connections:+$("#addConns").value, folder:addState.folder, paused, showWindow:!paused});
+  if(r.ok){ closeSheet($("#vAdd")); filter="all"; render(); }
+  else { $("#addHint").textContent = r.error; $("#addHint").style.color="var(--red)"; }
+}
+$("#addGo").onclick = () => doAdd(false); $("#addLater").onclick = () => doAdd(true);
+$("#addUrls").addEventListener("keydown", e => { if(e.key==="Enter"&&(e.ctrlKey||e.metaKey)) $("#addGo").click(); });
+
+/* settings */
+const saveSet = patch => { Object.assign(S.settings,patch); render(); return act("settings",{settings:patch}); };
+function openSettings(tab){
+  const s = S.settings;
+  $("#setFolder").textContent = s.folder; $("#setPick").style.display = S.native? "":"none";
+  $$("#vSet .stepper").forEach(st=>st.querySelector("b").textContent=s[st.dataset.key]);
+  $$("#vSet .switch[data-key]").forEach(sw=>sw.classList.toggle("on",!!s[sw.dataset.key]));
+  $("#setLimit").value = s.speed_limit_kbps||0; $("#setQuality").value = s.video_quality||"best"; $("#setCookies").value = s.cookies_from_browser||"";
+  $("#setTypes").value = s.catch_types||""; $("#setSites").value = s.excluded_sites||"";
+  $("#setProxyURL").value = s.proxy_url||""; syncProxy();
+  $("#setEngine").textContent = S.videoAvailable ? ("yt-dlp" + (S.ffmpeg? " · FFmpeg":"") + " — ready") : "Not installed";
+  $("#setVer").textContent = "Tornado " + S.version;
+  setTab(tab||"general"); openSheet("#vSet");
+}
+function setTab(t){ $$("#setTabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t)); $$("#vSet .tabpane").forEach(p=>p.classList.toggle("on",p.dataset.t===t)); }
+$("#setTabs").onclick = e => { const b=e.target.closest("button"); if(b) setTab(b.dataset.t); };
+$$("#vSet .stepper").forEach(st=>{
+  const [m,,p] = st.children, k=st.dataset.key, lo=+st.dataset.min, hi=+st.dataset.max;
+  const step = d => { const v=Math.max(lo,Math.min(hi,(+S.settings[k])+d)); st.querySelector("b").textContent=v; saveSet({[k]:v}); };
+  m.onclick=()=>step(-1); p.onclick=()=>step(1);
+});
+$$("#vSet .switch[data-key]").forEach(sw=>sw.onclick=()=>{ sw.classList.toggle("on"); saveSet({[sw.dataset.key]:sw.classList.contains("on")}); });
+$("#setLimit").onchange = e => saveSet({speed_limit_kbps: Math.max(0, parseInt(e.target.value||"0",10)||0)});
+$("#setQuality").onchange = e => saveSet({video_quality:e.target.value});
+$("#setCookies").onchange = e => saveSet({cookies_from_browser:e.target.value});
+$("#setTypes").onchange = e => saveSet({catch_types:e.target.value.replace(/[.,]/g," ").trim()});
+$("#setSites").onchange = e => saveSet({excluded_sites:e.target.value.trim()});
+$("#setPick").onclick = async () => { const r = await act("pickFolder",{current:S.settings.folder}); if(r.folder){ await saveSet({folder:r.folder}); $("#setFolder").textContent=r.folder; } };
+$("#setExt").onclick = () => openBrowserSetup();
+function syncProxy(){ const m=S.settings.proxy_mode||"system"; $$("#setProxy button").forEach(b=>b.classList.toggle("on",b.dataset.p===m)); $("#proxyField").style.display = m==="manual"?"":"none"; }
+$("#setProxy").onclick = e => { const b=e.target.closest("button"); if(b){ saveSet({proxy_mode:b.dataset.p}); syncProxy(); } };
+$("#setProxyURL").onchange = e => saveSet({proxy_url:e.target.value.trim()});
+$("#setUpdate").onclick = async () => {
+  const b=$("#setUpdate"); b.disabled=true; b.textContent="Updating…";
+  const r = await act("updateVideo"); b.disabled=false; b.textContent="Update";
+  $("#setEngine").textContent = r.message || (r.ok? "Up to date":"Update failed");
+};
+
+/* scheduler */
+function openSched(){
+  const sc = S.settings.schedule;
+  $("#schOn").classList.toggle("on", !!sc.enabled);
+  $("#schStart").value = sc.startAt||""; $("#schStop").value = sc.stopAt||"";
+  $$("#schDays button").forEach(b=>b.classList.toggle("on",(sc.days||[]).includes(+b.dataset.d)));
+  $("#schAfter").value = S.settings.scheduler_after||"nothing";
+  schedSummary(); openSheet("#vSched");
+}
+function schedPatch(){
+  const days = $$("#schDays button.on").map(b=>+b.dataset.d);
+  const schedule = {enabled:$("#schOn").classList.contains("on"), startAt:$("#schStart").value, stopAt:$("#schStop").value, days};
+  saveSet({schedule}); schedSummary();
+}
+function schedSummary(){
+  const on=$("#schOn").classList.contains("on"), a=$("#schStart").value, b=$("#schStop").value;
+  $("#schedSummary").textContent = !on? "Off" : (a? `Starts at ${a}`:"No start time") + (b? `, pauses at ${b}`:"");
+}
+$("#schOn").onclick = () => { $("#schOn").classList.toggle("on"); schedPatch(); };
+$("#schStart").onchange = schedPatch; $("#schStop").onchange = schedPatch;
+$("#schDays").onclick = e => { const b=e.target.closest("button"); if(b){ b.classList.toggle("on"); schedPatch(); } };
+$("#schAfter").onchange = e => saveSet({scheduler_after:e.target.value});
+
+/* grabber */
+let grabItems = [], grabSel = new Set(), grabCat = "All";
+function openGrab(list, page){
+  grabItems = list||[]; grabSel = new Set(grabItems.map(x=>x.url)); grabCat="All";
+  $("#grabURL").value = page||""; $("#grabHint").textContent="";
+  $("#grabLead").textContent = list? `Found ${grabItems.length} files on ${hostOf(page)||"the page"}.` : "Find every downloadable file on a web page.";
+  renderGrab(); openSheet("#vGrab"); if(!list) setTimeout(()=>$("#grabURL").focus(),60);
+}
+function renderGrab(){
+  const cats = ["All", ...new Set(grabItems.map(x=>x.category))];
+  $("#grabChips").innerHTML = ""; if(grabItems.length) cats.forEach(c=>{ const b=el("button","chip"+(c===grabCat?" on":""),c); b.onclick=()=>{grabCat=c;renderGrab();}; $("#grabChips").append(b); });
+  const L = $("#grabList"); L.innerHTML=""; L.style.display = grabItems.length? "":"none";
+  grabItems.filter(x=>grabCat==="All"||x.category===grabCat).forEach(x=>{
+    const r = el("div","grab-row"); const c=el("div","chk"+(grabSel.has(x.url)?" on":""),I.check);
+    c.onclick=()=>{ grabSel.has(x.url)?grabSel.delete(x.url):grabSel.add(x.url); c.classList.toggle("on"); countGrab(); };
+    const n=el("span","nm"); n.textContent=x.name||x.url; n.title=x.url; const e=el("span","ex"); e.textContent=(x.ext||"").toUpperCase();
+    r.append(c,n,e); L.append(r);
+  });
+  countGrab();
+}
+function countGrab(){ $("#grabDl").textContent = grabSel.size? `Download ${grabSel.size}` : "Download"; $("#grabDl").disabled = !grabSel.size; }
+$("#grabGo").onclick = async () => {
+  $("#grabHint").textContent="Looking…"; $("#grabHint").style.color="";
+  const r = await act("grab",{url:$("#grabURL").value.trim()});
+  if(!r.ok){ $("#grabHint").textContent=r.error; $("#grabHint").style.color="var(--red)"; return; }
+  grabItems = r.links||[]; grabSel = new Set(grabItems.map(x=>x.url)); grabCat="All";
+  $("#grabHint").textContent = grabItems.length? "" : "No downloadable files found on that page.";
+  renderGrab();
+};
+$("#grabURL").addEventListener("keydown", e => { if(e.key==="Enter") $("#grabGo").click(); });
+$("#grabAll").onclick = () => { const vis = grabItems.filter(x=>grabCat==="All"||x.category===grabCat); const all = vis.every(x=>grabSel.has(x.url));
+  vis.forEach(x=> all? grabSel.delete(x.url) : grabSel.add(x.url)); renderGrab(); };
+$("#grabDl").onclick = async () => { await act("add",{list:[...grabSel]}); closeSheet($("#vGrab")); toast({icon:"all",color:"var(--accent)",title:`Added ${grabSel.size} downloads`}); };
+
+/* refresh link */
+let refId = null;
+function openRefresh(id){ refId=id; $("#refURL").value=""; $("#refHint").textContent=""; openSheet("#vRef"); setTimeout(()=>$("#refURL").focus(),60); }
+$("#refGo").onclick = async () => {
+  const r = await act("refresh",{id:refId,url:$("#refURL").value.trim()});
+  if(r.ok){ closeSheet($("#vRef")); toast({icon:"refresh",color:"var(--green)",title:"Link refreshed — continuing"}); }
+  else { $("#refHint").textContent=r.error; $("#refHint").style.color="var(--red)"; }
+};
+$("#refCatch").onclick = async () => { const r = await act("refresh",{id:refId}); closeSheet($("#vRef"));
+  if(!r.page) toast({icon:"refresh",color:"var(--accent)",title:"Waiting for the new link",sub:"Start the same download again in your browser.",sticky:true}); };
+
+/* remove */
+let delId = null;
+function askRemove(id){ const d=byId(id); if(!d) return; delId=id; $("#delName").textContent=d.name;
+  $("#delFile").style.display = d.status==="Completed"? "":"none"; openSheet("#vDel"); }
+$("#delList").onclick = () => { act("remove",{id:delId}); if(selected===delId) selected=null; closeSheet($("#vDel")); };
+$("#delFile").onclick = () => { act("remove",{id:delId,deleteFile:true}); if(selected===delId) selected=null; closeSheet($("#vDel")); };
+
+/* when-done popover */
+$("#btnAfter").onclick = e => {
+  const p=$("#popAfter"), r=e.currentTarget.getBoundingClientRect();
+  $$("#popAfter .opt").forEach(o=>o.classList.toggle("on", o.dataset.a===(S.settings.after_all||"nothing")));
+  p.style.top=(r.bottom+8)+"px"; p.style.left=Math.max(8,r.right-240)+"px"; p.classList.toggle("show"); e.stopPropagation();
+};
+$("#popAfter").onclick = e => { const o=e.target.closest(".opt"); if(o){ saveSet({after_all:o.dataset.a}); $("#popAfter").classList.remove("show"); } };
+document.addEventListener("click", e => { if(!e.target.closest(".pop")) $$(".pop.show").forEach(p=>p.classList.remove("show")); });
+
+/* browser setup */
+function openBrowserSetup(){ window.location.href = "/setup-browser"; }
+
+/* ---------- toolbar + keys + drop */
+$("#btnAdd").onclick = () => openAdd(); $("#btnAdd2").onclick = () => openAdd();
+$("#btnSetupExt").onclick = openBrowserSetup; $("#navBrowser").onclick = openBrowserSetup;
+$("#navSched").onclick = openSched; $("#navGrab").onclick = () => openGrab(null, "");
+$("#btnPauseAll").onclick = () => act("pauseAll"); $("#btnResumeAll").onclick = () => act("resumeAll");
+$("#btnFolder").onclick = () => act("openFolder"); $("#btnSettings").onclick = () => openSettings();
+$("#q").oninput = e => { query = e.target.value.trim().toLowerCase(); render(); };
+document.addEventListener("keydown", e => {
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="n"){ e.preventDefault(); openAdd(); }
+  else if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="f"){ e.preventDefault(); $("#q").focus(); }
+  else if(e.key==="Escape"){ const v=document.querySelector(".veil.show"); if(v) closeSheet(v); else { selected=null; render(); } }
+  else if(!typing && selected && e.key===" "){ e.preventDefault(); const d=byId(selected); if(d) act(isActive(d)?"pause":"resume",{id:d.id}); }
+  else if(!typing && selected && (e.key==="Delete")) askRemove(selected);
+  else if(!typing && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="v"){ navigator.clipboard && navigator.clipboard.readText().then(t=>{ if(/^https?:\/\//.test(t.trim())) openAdd(t.trim()); }).catch(()=>{}); }
+});
+let dragN = 0;
+document.addEventListener("dragenter", e => { e.preventDefault(); dragN++; $("#drop").classList.add("show"); });
+document.addEventListener("dragleave", () => { if(--dragN<=0){ dragN=0; $("#drop").classList.remove("show"); } });
+document.addEventListener("dragover", e => e.preventDefault());
+document.addEventListener("drop", e => { e.preventDefault(); dragN=0; $("#drop").classList.remove("show");
+  const t = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain"); if(t) openAdd(t.trim()); });
+
+window.tornadoView = v => { if(v==="add") openAdd(); else if(v==="grab" && S && S.grab) openGrab(S.grab,S.grabPage); else if(v==="settings") openSettings(); };
+poll();
+</script>
+</body>
+</html>

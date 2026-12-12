@@ -1,0 +1,49 @@
+# Tornado vs IDM: an honest review, and the plan to beat it
+
+IDM has shipped for 20+ years. Its engine is battle-tested, its browser integration is one click, and it is tiny and instant. Tornado already wins on price, openness, design and video coverage (yt-dlp handles far more sites than IDM's grabber). Below is where it still loses, ranked by how much it matters to a real user.
+
+## Where Tornado loses today
+
+### P0: blocks adoption
+| # | Gap | IDM | Tornado today | Fix |
+|---|---|---|---|---|
+| 1 | Browser setup | One click from the Chrome Web Store | Developer mode + "Load unpacked" | Publish to Chrome Web Store, Edge Add-ons, Firefox AMO; installer registers it via `ExtensionInstallForcelist`-style external-extension registry keys |
+| 2 | Trust | Signed EXE, no SmartScreen | Unsigned: "Windows protected your PC" | Free OSS signing via SignPath.io; reputation builds over releases |
+| 3 | Pre-download dialog | "Download File Info": rename, choose folder, start now/later, category | Browser downloads start silently | Native-feeling dialog on catch, with "always do this" option |
+| 4 | Cookie safety | Not persisted | **Cookie headers saved in plain text in `state.json`** | Keep cookies in memory only, or encrypt with Windows DPAPI; wipe on completion |
+| 5 | Memory | ~20 MB, popups instant | Each progress popup starts its own WebView2 (≈80–150 MB, ~1 s to open) | Share one WebView2 environment, reuse a pooled popup, or make popups native Win32 |
+| 6 | Updates | Built-in updater | None; YouTube breaks yt-dlp every few weeks | Self-updater from GitHub Releases + silent daily `yt-dlp -U` |
+
+### P1: engine and video quality
+| # | Gap | Fix |
+|---|---|---|
+| 7 | YouTube "confirm you're not a bot" on flagged IPs (VPNs, CGNAT ISPs) | Extension always sends the signed-in session for video sites; PO-token provider plugin; clear guidance in the error |
+| 8 | Some servers drop non-browser TLS handshakes | Optional browser-identical TLS fingerprint (uTLS, Chrome profile) as an automatic fallback |
+| 9 | Protocols: HTTP(S) only | FTP/FTPS, HTTP Basic/Digest/NTLM auth prompts, saved site logins (DPAPI) |
+| 10 | Connections are a fixed number | Adaptive: start at 4, add parts while throughput rises, back off on 429/503, per-host limits to avoid bans |
+| 11 | One queue, one global speed limit | Multiple named queues with their own schedules; per-download speed limits |
+| 12 | Duplicates silently renamed | Ask: overwrite / rename / resume existing / skip |
+| 13 | Popup windows aren't remembered | Remember size/position; "always on top"; compact mode |
+| 14 | English only | Localisation (Bengali, Hindi, Spanish, Arabic, … via JSON strings) |
+| 15 | No automated tests in repo | Go unit tests for engine (range server, failures, resume), Playwright UI tests, Windows E2E in CI |
+
+### P2: where Tornado can be much better than IDM
+| Idea | Why it beats IDM |
+|---|---|
+| **Multi-network bonding**: split parts across Wi-Fi + Ethernet + phone hotspot | Real speed gains IDM can't offer; ideal for slow broadband + mobile data |
+| **Mirrors**: same file from several URLs at once | Faster and survives a dead mirror |
+| **Cloud link resolvers**: Google Drive, Mega, MediaFire, Dropbox, OneDrive | Paste the share link, get the file |
+| **Torrent / magnet** support | IDM has none |
+| **Cross-platform** (macOS, Linux): engine is already portable Go, UI is web | IDM is Windows-only |
+| **Phone remote**: queue downloads on the PC from your phone (QR pairing) | Start the 10 GB file from bed |
+| **After-download actions**: auto-extract archives, Microsoft Defender scan, auto-verify checksums found on the page | Fewer manual steps, safer |
+| **Smart scheduling**: pause on metered connections or battery, off-peak windows | Respects data caps |
+| **Command line + local API docs** (`tornado add <url>`) | Scriptable; power users and other apps can integrate |
+| **Smaller install**: FFmpeg "essentials" build, tools downloaded on first video | 137 MB setup → ~25 MB |
+
+## Already better than IDM
+- Free and open source (MIT); no trial, no fake-serial nag.
+- Videos from 1,800+ sites, including streams (HLS/DASH), with quality choice and MP3.
+- Refresh an expired link by catching it from the browser automatically.
+- Modern UI with light and dark mode, live part map, link grabber with category filters.
+- Per-user install with no admin rights; clean uninstall.

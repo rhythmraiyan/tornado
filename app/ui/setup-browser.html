@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tornado — Browser Extension</title>
+<link rel="icon" href="/icon.png">
+<link rel="stylesheet" href="/static/base.css">
+<style>
+body{overflow:auto;background:var(--bg)}
+.page{max-width:760px;margin:0 auto;padding:46px 32px 60px}
+.back{display:inline-flex;align-items:center;gap:6px;color:var(--accent);font-size:13px;font-weight:500}
+.back svg{width:14px;height:14px;transform:rotate(90deg)}
+.hero{text-align:center;margin-top:18px}
+.hero .big{width:76px;height:76px;border-radius:21px;background:linear-gradient(160deg,#3a3a3c,#0b0b0c);color:#fff;display:grid;place-items:center;margin:0 auto;
+  box-shadow:0 12px 34px rgba(0,0,0,.2)}
+.hero .big svg{width:40px}
+.hero h1{font-family:var(--font-display);font-size:32px;font-weight:700;letter-spacing:-.03em;margin-top:22px}
+.hero p{color:var(--text-2);font-size:15px;margin-top:8px;line-height:1.5}
+
+.card{background:var(--surface);border-radius:18px;box-shadow:var(--shadow);padding:26px 28px;margin-top:22px}
+.step{display:grid;grid-template-columns:34px 1fr;gap:14px;padding:14px 0}
+.step+.step{border-top:.5px solid var(--hair)}
+.num{width:28px;height:28px;border-radius:50%;background:var(--accent-soft);color:var(--accent);display:grid;place-items:center;font-weight:600;font-size:13px}
+.step b{display:block;font-size:14.5px;font-weight:600;letter-spacing:-.01em}
+.step p{color:var(--text-2);font-size:13px;margin-top:4px;line-height:1.5}
+.step .acts{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap;opacity:1}
+.step .btn{height:32px;padding:0 14px}
+code{font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:12.5px;background:var(--bg);padding:2px 6px;border-radius:5px}
+.note{color:var(--text-3);font-size:12.5px;line-height:1.55;margin-top:22px;text-align:center}
+.done-msg{color:var(--green);font-size:12.5px;margin-top:8px;display:none}
+</style>
+</head>
+<body>
+<div class="page">
+  <button class="back" id="back"></button>
+  <div class="hero">
+    <div class="big" id="logo"></div>
+    <h1>Add Tornado to your browser</h1>
+    <p>Then every download, and every video you watch, goes to Tornado automatically.<br>It takes about a minute, once.</p>
+  </div>
+  <div id="tabs" style="max-width:520px;margin:28px auto 0"></div>
+  <div class="card" id="steps"></div>
+  <p class="note">Why the extra steps? Chrome and Edge only install extensions automatically from their web stores.<br>Once Tornado is published there, this becomes one click.</p>
+</div>
+<script>const TOKEN = "__TOKEN__";</script>
+<script src="/static/common.js"></script>
+<script>
+$("#logo").innerHTML = I.logo; $("#back").innerHTML = I.chevron + "Back to Tornado";
+$("#back").onclick = () => { if(history.length>1) history.back(); else location.href="/"; };
+const ALL = [{id:"chrome",name:"Chrome"},{id:"edge",name:"Edge"},{id:"brave",name:"Brave"},{id:"firefox",name:"Firefox"}];
+let cur = "chrome", found = [];
+
+function steps(b){
+  const chromium = b!=="firefox";
+  const page = {chrome:"chrome://extensions",edge:"edge://extensions",brave:"brave://extensions",firefox:"about:debugging#/runtime/this-firefox"}[b];
+  const name = (ALL.find(x=>x.id===b)||{}).name;
+  const S = chromium ? [
+    ["Open the extensions page", `Opens <code>${page}</code> in ${name}.`, [["blue","Open "+name+" Extensions",()=>openB(b)],["","Copy address",()=>copy(page)]]],
+    ["Turn on Developer mode", b==="edge" ? "The switch is in the left sidebar." : "The switch is in the top-right corner of the page.", []],
+    ["Click “Load unpacked” and choose the Tornado folder", "Tornado opens the folder for you — select it and press Select Folder.", [["","Show Tornado Folder",()=>act("openExtensionFolder",{browser:"chrome"})]]],
+    ["Pin it", "Click the puzzle icon in the toolbar and pin Tornado. That's it — try downloading something.", []],
+  ] : [
+    ["Open the add-on debugging page", `Opens <code>${page}</code> in Firefox.`, [["blue","Open Firefox Add-ons",()=>openB(b)],["","Copy address",()=>copy(page)]]],
+    ["Click “Load Temporary Add-on…”", "Choose <code>manifest.json</code> inside the Tornado folder.", [["","Show Tornado Folder",()=>act("openExtensionFolder",{browser:"firefox"})]]],
+    ["Allow it on all sites", "Open <code>about:addons</code> → Tornado → Permissions, and turn on access to all websites.", []],
+    ["Note", "Firefox removes temporary add-ons when it closes. For permanent use, Chrome, Edge or Brave work best.", []],
+  ];
+  const box = $("#steps"); box.innerHTML = "";
+  S.forEach(([t,p,btns],i)=>{
+    const s = el("div","step",`<div class="num">${i+1}</div><div><b></b><p>${p}</p><div class="acts"></div><div class="done-msg">Copied</div></div>`);
+    s.querySelector("b").textContent = t;
+    btns.forEach(([cls,label,fn])=>{ const x=el("button","btn "+cls,label); x.onclick=()=>fn(s); s.querySelector(".acts").append(x); });
+    box.append(s);
+  });
+}
+async function openB(b){ const r = await act("openBrowser",{browser:b}); if(!r.ok) alertMsg(`${b} doesn't seem to be installed. Copy the address and paste it into your browser instead.`); }
+function copy(t){ act("copy",{text:t}); $$(".done-msg").forEach(n=>n.style.display="none"); event.target.closest(".step").querySelector(".done-msg").style.display="block"; }
+function alertMsg(m){ const n=el("div","hint"); n.style.color="var(--red)"; n.textContent=m; $("#steps").prepend(n); setTimeout(()=>n.remove(),5000); }
+function tabs(){
+  const t = el("div","seg-ctl"); t.style.display="flex";
+  ALL.forEach(b=>{ const x=el("button", b.id===cur?"on":"", b.name + (found.includes(b.id)?"":"")); x.style.flex="1"; x.onclick=()=>{cur=b.id;tabs();steps(cur);}; t.append(x); });
+  $("#tabs").innerHTML=""; $("#tabs").append(t);
+}
+api("/api/browsers").then(r=>{ found=(r.browsers||[]).map(b=>b.id); if(found.length) cur = found.includes("chrome")?"chrome":found[0]; tabs(); steps(cur); })
+  .catch(()=>{ tabs(); steps(cur); });
+</script>
+</body>
+</html>

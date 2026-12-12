@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<style>
+:root{--bg:#ffffff;--bg2:#f5f5f7;--text:#1d1d1f;--t2:#6e6e73;--t3:#a1a1a6;--hair:rgba(0,0,0,.08);--accent:#0071e3;--soft:rgba(0,113,227,.10);
+  --track:rgba(0,0,0,.08);--green:#28a745;--red:#e5372b;
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Segoe UI Variable Text","Segoe UI",Inter,sans-serif;
+  --display:-apple-system,BlinkMacSystemFont,"SF Pro Display","Segoe UI Variable Display","Segoe UI",Inter,sans-serif}
+@media (prefers-color-scheme: dark){:root{--bg:#1c1c1e;--bg2:#2c2c2e;--text:#f5f5f7;--t2:#98989d;--t3:#636366;--hair:rgba(255,255,255,.1);--accent:#0a84ff;
+  --soft:rgba(10,132,255,.16);--track:rgba(255,255,255,.1);--green:#30d158;--red:#ff453a}}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{font-family:var(--font);background:var(--bg);color:var(--text);-webkit-font-smoothing:antialiased;letter-spacing:-.01em;user-select:none;font-size:14px}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+.page{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px 48px 46px;
+  opacity:0;pointer-events:none;transform:translateY(8px);transition:opacity .35s,transform .45s cubic-bezier(.2,.8,.2,1)}
+.page.on{opacity:1;pointer-events:auto;transform:none}
+.icon{flex:none;width:84px;height:84px;transition:width .3s,height .3s,border-radius .3s;border-radius:24px;background:linear-gradient(160deg,#3d3d40,#0b0b0c);display:grid;place-items:center;color:#fff;
+  box-shadow:0 18px 40px rgba(0,0,0,.25),inset 0 1px 0 rgba(255,255,255,.18)}
+.icon svg{width:48px;height:48px}
+h1{font-family:var(--display);font-size:32px;font-weight:700;letter-spacing:-.03em;margin-top:16px}
+.tag{color:var(--t2);font-size:15px;margin-top:6px}
+.feats{flex:none;display:flex;gap:28px;margin-top:22px}
+.feat{display:flex;flex-direction:column;align-items:center;gap:8px;width:150px;text-align:center;font-size:12.5px;color:var(--t2);line-height:1.4}
+.feat i{width:38px;height:38px;border-radius:11px;background:var(--soft);color:var(--accent);display:grid;place-items:center}
+.feat i svg{width:20px;height:20px}
+.feat b{color:var(--text);font-weight:600;font-size:13px}
+.primary{flex:none;margin-top:24px;height:44px;min-width:220px;padding:0 28px;border-radius:999px;background:var(--accent);color:#fff;font-size:15px;font-weight:600;
+  box-shadow:0 6px 18px rgba(0,113,227,.28)}
+.primary:hover{filter:brightness(1.07)}.primary:active{transform:scale(.985)}
+.link{flex:none;margin-top:10px;color:var(--accent);font-size:13px;font-weight:500}
+.opts{width:100%;max-width:470px;margin-top:22px;background:var(--bg2);border-radius:14px;overflow:hidden;display:none}
+.opts.show{display:block;animation:fade .3s}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.opt{display:flex;align-items:center;gap:12px;padding:12px 16px;font-size:13.5px}
+.opt+.opt{border-top:.5px solid var(--hair)}
+.opt .t{flex:1;min-width:0}
+.opt small{display:block;color:var(--t2);font-size:12px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.switch{width:42px;height:25px;border-radius:999px;background:var(--track);position:relative;transition:background .2s;flex:none;cursor:pointer}
+.switch::after{content:"";position:absolute;left:2px;top:2px;width:21px;height:21px;border-radius:50%;background:#fff;box-shadow:0 2px 5px rgba(0,0,0,.2);transition:transform .22s cubic-bezier(.2,.8,.2,1)}
+.switch.on{background:var(--green)}.switch.on::after{transform:translateX(17px)}
+.btn{height:30px;padding:0 12px;border-radius:8px;background:var(--bg);box-shadow:0 0 0 .5px var(--hair),0 1px 2px rgba(0,0,0,.05);font-size:12.5px;font-weight:500}
+.foot{pointer-events:none;position:absolute;bottom:16px;left:0;right:0;text-align:center;color:var(--t3);font-size:11.5px}
+.pct{font-family:var(--display);font-size:48px;font-weight:600;letter-spacing:-.03em;margin-top:26px;font-variant-numeric:tabular-nums}
+.bar{width:100%;max-width:420px;height:6px;border-radius:6px;background:var(--track);overflow:hidden;margin-top:14px}
+.bar i{display:block;height:100%;width:0;background:var(--accent);border-radius:6px;transition:width .3s cubic-bezier(.2,.8,.2,1)}
+.status{color:var(--t2);font-size:13px;margin-top:12px;min-height:18px}
+.pulse{animation:pulse 1.6s ease-in-out infinite}
+@keyframes pulse{50%{transform:scale(.92);opacity:.75}}
+.ok{flex:none;width:96px;height:96px;border-radius:50%;background:var(--green);color:#fff;display:grid;place-items:center;box-shadow:0 18px 40px rgba(40,167,69,.3);animation:pop .5s cubic-bezier(.2,1.4,.4,1)}
+.ok svg{width:46px;height:46px}
+.ok.err{background:var(--red);box-shadow:0 18px 40px rgba(229,55,43,.3)}
+@keyframes pop{from{transform:scale(.5);opacity:0}to{transform:none;opacity:1}}
+.row{display:flex;gap:10px;margin-top:30px}
+.row .primary{margin-top:0;min-width:180px}
+.ghost{height:44px;padding:0 24px;border-radius:999px;background:var(--bg2);font-size:15px;font-weight:600;color:var(--text)}
+.ghost:hover{filter:brightness(.97)}
+.err-msg{max-width:480px;text-align:center;color:var(--t2);font-size:13px;margin-top:10px;line-height:1.5}
+.compact .icon{width:60px;height:60px;border-radius:16px}.compact .icon svg{width:34px;height:34px}
+.compact h1{font-size:26px;margin-top:12px}.compact .tag{font-size:13.5px}.compact .primary{margin-top:18px}.compact .link{margin-top:8px}.compact .opts{margin-top:14px}
+</style>
+</head>
+<body>
+<!-- welcome -->
+<section class="page on" id="pWelcome">
+  <div class="icon" id="icon1"></div>
+  <h1 id="title">Tornado</h1>
+  <div class="tag" id="tagline">The fast, free download manager.</div>
+  <div class="feats">
+    <div class="feat"><i id="f1"></i><b>Up to 32 connections</b>Splits every file for full speed, with pause and resume.</div>
+    <div class="feat"><i id="f2"></i><b>Videos from 1,800+ sites</b>YouTube, Facebook, Instagram, TikTok and more.</div>
+    <div class="feat"><i id="f3"></i><b>Works with your browser</b>Chrome, Edge, Brave and Firefox.</div>
+  </div>
+  <button class="primary" id="go">Install</button>
+  <button class="link" id="toggleOpts">Options</button>
+  <div class="opts" id="opts">
+    <div class="opt"><div class="t">Install location<small id="dir"></small></div><button class="btn" id="change">Change…</button></div>
+    <div class="opt"><div class="t">Desktop shortcut</div><div class="switch on" id="swDesk"></div></div>
+    <div class="opt"><div class="t">Start Tornado with Windows<small>Stays in the tray, ready to catch downloads.</small></div><div class="switch on" id="swAuto"></div></div>
+  </div>
+  <div class="foot" id="foot"></div>
+</section>
+
+<!-- installing -->
+<section class="page" id="pInstall">
+  <div class="icon" id="icon2"></div>
+  <div class="pct" id="pct">0%</div>
+  <div class="bar"><i id="fill"></i></div>
+  <div class="status" id="status">Preparing…</div>
+</section>
+
+<!-- done -->
+<section class="page" id="pDone">
+  <div class="ok" id="okIcon"></div>
+  <h1 id="doneTitle">Tornado is ready</h1>
+  <div class="tag" id="doneTag">One more step: add Tornado to your browser so downloads go to it automatically.</div>
+  <div class="row" id="doneRow">
+    <button class="ghost" id="openApp">Open Tornado</button>
+    <button class="primary" id="setupBrowser">Set Up Browser</button>
+  </div>
+  <div class="err-msg" id="errMsg" style="display:none"></div>
+</section>
+
+<script>
+const $ = s => document.querySelector(s);
+const LOGO = '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2.6"><path d="M5 7.5h22"/><path d="M8.5 12.8h15.5"/><path d="M12 18h10"/><path d="M14.6 23.2h5.6"/><path d="M16.4 28h1.6"/></svg>';
+$("#icon1").innerHTML = LOGO; $("#icon2").innerHTML = LOGO;
+$("#f1").innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M13 3 5 13.5h6L10 21l8-10.5h-6z"/></svg>';
+$("#f2").innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="13" height="12" rx="2.5"/><path d="m16 10.5 5-3v9l-5-3"/></svg>';
+$("#f3").innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.5 2.6 3.7 5.4 3.7 8.5s-1.2 5.9-3.7 8.5c-2.5-2.6-3.7-5.4-3.7-8.5S9.5 6.1 12 3.5z"/></svg>';
+$("#okIcon").innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="m6 12.5 4 4 8-9"/></svg>';
+let info = {dir:"", version:"", update:false};
+function show(id){ document.querySelectorAll(".page").forEach(p=>p.classList.toggle("on", p.id===id)); }
+window.onerror = (m, src, line) => { try { window.tornadoLog(m + " @" + line); } catch(e) {} };
+(async () => {
+  try { window.tornadoReady(); } catch(e) {}
+  try { info = await window.tornadoInfo(); } catch(e) { try { window.tornadoLog("info failed " + e); } catch(_){} }
+  $("#dir").textContent = info.dir;
+  $("#foot").textContent = `Version ${info.version}  ·  ${info.size}  ·  No administrator rights needed`;
+  if (info.update) { $("#go").textContent = "Update"; $("#tagline").textContent = "A new version is ready to install. Your downloads and settings are kept."; }
+})();
+$("#toggleOpts").onclick = () => { const o=$("#opts"); o.classList.toggle("show"); $("#pWelcome").classList.toggle("compact", o.classList.contains("show")); $("#toggleOpts").textContent = o.classList.contains("show") ? "Hide options" : "Options";
+  document.querySelector(".feats").style.display = o.classList.contains("show") ? "none" : ""; };
+document.querySelectorAll(".switch").forEach(s => s.onclick = () => s.classList.toggle("on"));
+$("#change").onclick = () => window.tornadoPick(info.dir);
+window.onPicked = d => { if (d) { info.dir = d; $("#dir").textContent = d; } };
+$("#go").onclick = async () => {
+  show("pInstall"); $("#icon2").classList.add("pulse");
+  await window.tornadoInstall({dir: info.dir, desktop: $("#swDesk").classList.contains("on"), autostart: $("#swAuto").classList.contains("on")});
+};
+window.onProgress = (p, t) => { $("#pct").textContent = Math.floor(p) + "%"; $("#fill").style.width = p + "%"; $("#status").textContent = t; };
+window.onDone = () => { setTimeout(() => show("pDone"), 350); };
+window.onFailed = msg => {
+  show("pDone"); $("#okIcon").classList.add("err");
+  $("#okIcon").innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="m7 7 10 10M17 7 7 17"/></svg>';
+  $("#doneTitle").textContent = "Installation didn't finish"; $("#doneTag").textContent = "";
+  $("#errMsg").style.display = ""; $("#errMsg").textContent = msg + " — close any open Tornado window and try again.";
+  $("#doneRow").innerHTML = '<button class="ghost" id="closeBtn">Close</button>'; $("#closeBtn").onclick = () => window.tornadoClose();
+};
+$("#openApp").onclick = () => window.tornadoFinish("open");
+$("#setupBrowser").onclick = () => window.tornadoFinish("browser");
+document.addEventListener("contextmenu", e => e.preventDefault());
+document.addEventListener("keydown", e => { if (e.key === "Enter" && $("#pWelcome").classList.contains("on")) $("#go").click(); });
+</script>
+</body>
+</html>

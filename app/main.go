@@ -1,0 +1,147 @@
+package main
+
+import (
+	"bytes"
+	"log"
+	"runtime/debug"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+)
+
+// Shell is everything that differs per operating system.
+type Shell interface {
+	Run(background bool)
+	ShowMain(view string)
+	OpenProgress(id string)
+	CloseProgress(id string)
+	PickFolder(current string) string
+	OpenPath(p string) bool
+	Reveal(path, folder string)
+	OpenURL(u string)
+	Quit()
+	SetAutostart(on bool)
+	PlaySound(kind string)
+	ReadClipboard() string
+	WriteClipboard(s string)
+	SetTrayStatus(speed float64, active int)
+	PowerAction(act string)
+	DetectBrowsers() []map[string]string
+	OpenBrowserExtensions(id string) bool
+}
+
+func init() { runtime.LockOSThread() } // the UI must run on the main OS thread
+
+func exeDir() string {
+	p, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return filepath.Dir(p)
+}
+
+func binDir() string { return filepath.Join(exeDir(), "bin") }
+
+func extensionDir(browser string) string {
+	if browser == "firefox" {
+		return filepath.Join(exeDir(), "extension", "firefox")
+	}
+	return filepath.Join(exeDir(), "extension", "chrome-edge")
+}
+
+func dataDir() string {
+	base := os.Getenv("APPDATA")
+	if base == "" {
+		h, _ := os.UserHomeDir()
+		base = filepath.Join(h, ".config")
+	}
+	d := filepath.Join(base, AppName)
+	_ = os.MkdirAll(d, 0o755)
+	return d
+}
+
+func defaultDownloadDir() string {
+	if d := userDownloadsDir(); d != "" {
+		return filepath.Join(d, AppName)
+	}
+	h, _ := os.UserHomeDir()
+	return filepath.Join(h, "Downloads", AppName)
+}
+
+func alreadyRunning() bool {
+	c := &http.Client{Timeout: 1500 * time.Millisecond}
+	req, _ := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/show", BridgePort), bytes.NewReader(nil))
+	req.Header.Set("X-Tornado-Ext", "1")
+	resp, err := c.Do(req)
+	if err != nil {
+		return false
+	}
+	resp.Body.Close()
+	return resp.StatusCode == 200
+}
+
+func askRunningToQuit() {
+	c := &http.Client{Timeout: 1500 * time.Millisecond}
+	req, _ := http.NewRequest("POST", fmt.Sprintf("http://127.0.0.1:%d/quit", BridgePort), bytes.NewReader(nil))
+	req.Header.Set("X-Tornado-Ext", "1")
+	if resp, err := c.Do(req); err == nil {
+		resp.Body.Close()
+	}
+}
+
+var theManager *Manager
+
+var startPage = "/"
+
+func main() {
+	args := os.Args[1:]
+	has := func(f string) bool {
+		for _, a := range args {
+			if a == f {
+				return true
+			}
+		}
+		return false
+	}
+	if has("--uninstall") {
+		runUninstall()
+		return
+	}
+	background := has("--background")
+	if has("--setup-browser") {
+		startPage = "/setup-browser"
+	}
+	if alreadyRunning() {
+		return // the running copy was asked to show itself
+	}
+	logFile, _ := os.OpenFile(filepath.Join(dataDir(), "tornado.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if logFile != nil {
+		os.Stderr = logFile
+		log.SetOutput(logFile)
+		_ = debug.SetCrashOutput(logFile, debug.CrashOptions{}) // Go panics/fatal errors land in tornado.log
+	}
+	sh := newShell()
+	m := NewManager(filepath.Join(dataDir(), "state.json"), sh)
+	theManager = m
+	srv := &Server{m: m, shell: sh}
+	if err := srv.Start(); err != nil {
+		fmt.Fprintln(os.Stderr, "server:", err)
+		fatalBox("Tornado couldn't start because another program is using its port (47321).")
+		return
+	}
+	// keep "start with Windows" in sync with the setting
+	sh.SetAutostart(currentSettings().StartWithWindows)
+	go m.Loop()
+	sh.Run(background)
+	m.PauseAll()
+	for _, it := range m.Items() {
+		it.Wait(3 * time.Second)
+	}
+	m.Save()
+}

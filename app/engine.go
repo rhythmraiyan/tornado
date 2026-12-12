@@ -1,0 +1,766 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+const (
+	chunkSize  = 64 * 1024
+	minSplit   = 1 << 20 // never split a part with less than 2 MB left
+	maxRetries = 10
+	idleLimit  = 40 * time.Second
+)
+
+type Segment struct {
+	Start int64 `json:"start"`
+	End   int64 `json:"end"` // inclusive
+	Pos   int64 `json:"pos"` // next byte to write
+}
+
+// Item is one download (file, or video/stream via yt-dlp).
+type Item struct {
+	mu sync.Mutex
+
+	ID           string            `json:"id"`
+	Kind         string            `json:"kind"` // file | video
+	URL          string            `json:"url"`
+	FinalURL     string            `json:"finalUrl,omitempty"`
+	PageURL      string            `json:"pageUrl,omitempty"`
+	Folder       string            `json:"folder"`
+	CategoryBase string            `json:"categoryBase,omitempty"`
+	Filename     string            `json:"filename,omitempty"`
+	Path         string            `json:"path,omitempty"`
+	Size         int64             `json:"size"` // -1 = unknown
+	Resumable    bool              `json:"resumable"`
+	Connections  int               `json:"connections"`
+	Headers      map[string]string `json:"headers,omitempty"`
+	Segments     []*Segment        `json:"segments,omitempty"`
+	Status       string            `json:"status"`
+	Error        string            `json:"error,omitempty"`
+	Added        int64             `json:"added"`
+	Finished     int64             `json:"finished,omitempty"`
+	Quality      string            `json:"quality,omitempty"`
+	DoneBytes    int64             `json:"doneBytes,omitempty"` // single stream / video
+	SHA256       string            `json:"sha256,omitempty"`
+	FromBrowser  bool              `json:"fromBrowser,omitempty"`
+	ShowWindow   bool              `json:"-"`
+
+	speed       float64
+	activeConns int
+	running     bool
+	cancel      context.CancelFunc
+	done        chan struct{}
+	stopped     bool
+	awaitRefresh bool
+	phaseBase   int64 // video: bytes of finished earlier phases
+	mgr         *Manager
+}
+
+func (it *Item) lock()   { it.mu.Lock() }
+func (it *Item) unlock() { it.mu.Unlock() }
+
+func (it *Item) DisplayName() string {
+	if it.Filename != "" {
+		return it.Filename
+	}
+	if it.Kind == "video" {
+		return "Video from " + strings.TrimPrefix(hostOf(it.URL), "www.")
+	}
+	return NameFromURL(it.URL)
+}
+
+func hostOf(raw string) string {
+	if i := strings.Index(raw, "://"); i >= 0 {
+		raw = raw[i+3:]
+	}
+	if i := strings.IndexAny(raw, "/?#"); i >= 0 {
+		raw = raw[:i]
+	}
+	return raw
+}
+
+// Downloaded returns bytes on disk. Caller must hold the lock.
+func (it *Item) downloadedLocked() int64 {
+	if it.Status == "Completed" && it.Size > 0 {
+		return it.Size
+	}
+	if it.Kind == "file" && it.Resumable && len(it.Segments) > 0 {
+		var n int64
+		for _, s := range it.Segments {
+			p := s.Pos
+			if p > s.End+1 {
+				p = s.End + 1
+			}
+			if p > s.Start {
+				n += p - s.Start
+			}
+		}
+		return n
+	}
+	return it.DoneBytes
+}
+
+func (it *Item) IsRunning() bool {
+	it.lock()
+	defer it.unlock()
+	return it.running
+}
+
+// ------------------------------------------------------------------ control
+
+func (it *Item) Start() {
+	it.lock()
+	if it.running || it.Status == "Completed" {
+		it.unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	it.cancel = cancel
+	it.running = true
+	it.stopped = false
+	it.done = make(chan struct{})
+	it.Error = ""
+	it.Status = "Connecting"
+	done := it.done
+	it.unlock()
+	go func() {
+		defer close(done)
+		defer func() {
+			if r := recover(); r != nil {
+				it.lock()
+				it.Status, it.Error = "Error", fmt.Sprint("internal error: ", r)
+				it.unlock()
+			}
+			it.lock()
+			it.running = false
+			it.speed = 0
+			it.activeConns = 0
+			it.unlock()
+			if it.mgr != nil {
+				it.mgr.onItemStopped(it)
+			}
+		}()
+		var err error
+		if it.Kind == "video" {
+			err = it.runVideo(ctx)
+		} else {
+			err = it.runFile(ctx)
+		}
+		it.lock()
+		defer it.unlock()
+		switch {
+		case it.stopped:
+			if it.Status != "Completed" {
+				it.Status = "Paused"
+			}
+		case err != nil:
+			it.Status = "Error"
+			if it.Error == "" {
+				it.Error = FriendlyError(err)
+			}
+		default:
+			it.Status = "Completed"
+			it.Finished = time.Now().Unix()
+			it.Error = ""
+		}
+	}()
+}
+
+func (it *Item) Pause() {
+	it.lock()
+	if it.running {
+		it.stopped = true
+		if it.cancel != nil {
+			it.cancel()
+		}
+	} else if it.Status == "Queued" || it.Status == "Error" {
+		it.Status = "Paused"
+	}
+	it.unlock()
+}
+
+func (it *Item) Wait(d time.Duration) {
+	it.lock()
+	ch := it.done
+	it.unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case <-ch:
+	case <-time.After(d):
+	}
+}
+
+func (it *Item) Reset() {
+	it.Pause()
+	it.Wait(10 * time.Second)
+	it.lock()
+	defer it.unlock()
+	if it.Path != "" {
+		_ = os.Remove(it.Path + PartExt)
+	}
+	it.Segments = nil
+	it.DoneBytes = 0
+	it.phaseBase = 0
+	it.Size = -1
+	it.Resumable = false
+	it.FinalURL = ""
+	it.Status = "Queued"
+	it.Error = ""
+}
+
+// ------------------------------------------------------------------ HTTP
+
+func (it *Item) request(ctx context.Context, url string, start, end int64) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", UserAgent)
+	req.Header.Set("Accept", "*/*")
+	req.Header.Set("Accept-Encoding", "identity")
+	it.lock()
+	for k, v := range it.Headers {
+		if v != "" {
+			req.Header.Set(k, v)
+		}
+	}
+	it.unlock()
+	if start >= 0 {
+		if end >= 0 {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", start, end))
+		} else {
+			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", start))
+		}
+	}
+	resp, err := httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		resp.Body.Close()
+		return nil, &HTTPStatusError{resp.StatusCode}
+	}
+	return resp, nil
+}
+
+var contentRangeTotal = regexp.MustCompile(`/(\d+)\s*$`)
+
+type probeResult struct {
+	finalURL  string
+	size      int64
+	resumable bool
+	filename  string
+	ctype     string
+}
+
+func (it *Item) probe(ctx context.Context, url string) (*probeResult, error) {
+	resp, err := it.request(ctx, url, 0, -1)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	r := &probeResult{finalURL: resp.Request.URL.String(), size: -1, ctype: resp.Header.Get("Content-Type")}
+	if resp.StatusCode == 206 {
+		if m := contentRangeTotal.FindStringSubmatch(resp.Header.Get("Content-Range")); m != nil {
+			r.size, _ = strconv.ParseInt(m[1], 10, 64)
+			r.resumable = r.size > 0
+		}
+	}
+	if r.size < 0 && resp.ContentLength > 0 {
+		r.size = resp.ContentLength
+	}
+	r.filename = FilenameFromResponse(resp, url)
+	return r, nil
+}
+
+// ------------------------------------------------------------------ file download
+
+func (it *Item) runFile(ctx context.Context) error {
+	it.lock()
+	needProbe := len(it.Segments) == 0 || it.Path == ""
+	url := it.URL
+	it.unlock()
+
+	if needProbe {
+		p, err := it.probe(ctx, url)
+		if err != nil {
+			return err
+		}
+		// a web page instead of a file usually means the link needs the browser
+		it.lock()
+		it.FinalURL, it.Size, it.Resumable = p.finalURL, p.size, p.resumable
+		if it.Filename == "" {
+			it.Filename = p.filename
+		}
+		if it.Path == "" {
+			if it.CategoryBase != "" {
+				it.Folder = filepath.Join(it.CategoryBase, CategoryFor(it.Filename))
+			}
+			if err := os.MkdirAll(it.Folder, 0o755); err != nil {
+				it.unlock()
+				return err
+			}
+			it.Path = UniquePath(filepath.Join(it.Folder, SafeFilename(it.Filename)))
+			it.Filename = filepath.Base(it.Path)
+		}
+		it.unlock()
+	}
+	it.lock()
+	_ = os.MkdirAll(filepath.Dir(it.Path), 0o755)
+	part := it.Path + PartExt
+	resumable, size := it.Resumable, it.Size
+	it.unlock()
+
+	var err error
+	if resumable && size > 0 {
+		err = it.runSegmented(ctx, part)
+	} else {
+		// no resume support: retry from the start a few times, like IDM does
+		for attempt := 0; attempt < 6; attempt++ {
+			err = it.runSingle(ctx, part)
+			if err == nil || ctx.Err() != nil {
+				break
+			}
+			var he *HTTPStatusError
+			if errors.As(err, &he) && he.Code < 500 && he.Code != 429 {
+				break
+			}
+			it.lock()
+			it.Status = "Connecting"
+			it.Error = ""
+			it.unlock()
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(2+attempt*2) * time.Second):
+			}
+		}
+	}
+	if err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return nil // paused
+	}
+	it.lock()
+	final := it.Path
+	if exists(final) {
+		final = UniquePath(final)
+		it.Path, it.Filename = final, filepath.Base(final)
+	}
+	it.unlock()
+	if err := os.Rename(part, final); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (it *Item) allDoneLocked() bool {
+	if len(it.Segments) == 0 {
+		return false
+	}
+	for _, s := range it.Segments {
+		if s.Pos <= s.End {
+			return false
+		}
+	}
+	return true
+}
+
+func (it *Item) runSegmented(ctx context.Context, part string) error {
+	it.lock()
+	fresh := len(it.Segments) == 0 || !exists(part)
+	size := it.Size
+	conns := it.Connections
+	if conns < 1 {
+		conns = 1
+	}
+	it.unlock()
+	if fresh {
+		f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o644)
+		if err != nil {
+			return err
+		}
+		if err := f.Truncate(size); err != nil {
+			f.Close()
+			return err
+		}
+		f.Close()
+		n := int64(conns)
+		if max := size / minSplit; max < n {
+			n = max
+		}
+		if n < 1 {
+			n = 1
+		}
+		step := size / n
+		segs := make([]*Segment, 0, n)
+		for i := int64(0); i < n; i++ {
+			a := i * step
+			b := (i+1)*step - 1
+			if i == n-1 {
+				b = size - 1
+			}
+			segs = append(segs, &Segment{a, b, a})
+		}
+		it.lock()
+		it.Segments = segs
+		it.unlock()
+	}
+	f, err := os.OpenFile(part, os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+
+	it.lock()
+	it.Status = "Downloading"
+	url := it.FinalURL
+	if url == "" {
+		url = it.URL
+	}
+	var pending []*Segment
+	for _, s := range it.Segments {
+		if s.Pos <= s.End {
+			pending = append(pending, s)
+		}
+	}
+	it.unlock()
+
+	var wg sync.WaitGroup
+	var firstErr error
+	var errMu sync.Mutex
+	failures := 0
+	start := func(seg *Segment) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for seg != nil && ctx.Err() == nil {
+				if err := it.fetchSegment(ctx, url, f, seg); err != nil {
+					if ctx.Err() == nil {
+						errMu.Lock()
+						failures++
+						if firstErr == nil {
+							firstErr = err
+						}
+						errMu.Unlock()
+					}
+					return
+				}
+				if ctx.Err() != nil {
+					return
+				}
+				seg = it.steal()
+			}
+		}()
+	}
+	launched := 0
+	for _, s := range pending {
+		if launched >= conns {
+			break
+		}
+		start(s)
+		launched++
+	}
+	for ; launched < conns; launched++ {
+		s := it.steal()
+		if s == nil {
+			break
+		}
+		start(s)
+	}
+	it.monitor(ctx, &wg)
+	if ctx.Err() != nil {
+		return nil
+	}
+	it.lock()
+	done := it.allDoneLocked()
+	it.unlock()
+	if !done {
+		if firstErr == nil {
+			firstErr = errors.New("download stopped before completion")
+		}
+		return firstErr
+	}
+	_ = f.Sync()
+	return nil
+}
+
+// steal splits the largest unfinished part in half and returns the new half.
+func (it *Item) steal() *Segment {
+	it.lock()
+	defer it.unlock()
+	var best *Segment
+	var bestRem int64
+	for _, s := range it.Segments {
+		if rem := s.End - s.Pos + 1; rem > bestRem {
+			best, bestRem = s, rem
+		}
+	}
+	if best == nil || bestRem < 2*minSplit {
+		return nil
+	}
+	mid := best.Pos + bestRem/2
+	ns := &Segment{Start: mid, End: best.End, Pos: mid}
+	best.End = mid - 1
+	it.Segments = append(it.Segments, ns)
+	return ns
+}
+
+func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *Segment) error {
+	retries := 0
+	buf := make([]byte, chunkSize)
+	for ctx.Err() == nil {
+		it.lock()
+		start, end := seg.Pos, seg.End
+		it.unlock()
+		if start > end {
+			return nil
+		}
+		err := func() error {
+			rctx, rcancel := context.WithCancel(ctx)
+			defer rcancel()
+			resp, err := it.request(rctx, url, start, end)
+			if err != nil {
+				return err
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != 206 {
+				return errors.New("server ignored range request")
+			}
+			watchdog := time.AfterFunc(idleLimit, rcancel)
+			defer watchdog.Stop()
+			for {
+				n, rerr := resp.Body.Read(buf)
+				if n > 0 {
+					watchdog.Reset(idleLimit)
+					it.lock()
+					remaining := seg.End - seg.Pos + 1
+					if remaining <= 0 {
+						it.unlock()
+						return nil
+					}
+					if int64(n) > remaining {
+						n = int(remaining)
+					}
+					wpos := seg.Pos
+					seg.Pos += int64(n)
+					it.unlock()
+					if _, werr := f.WriteAt(buf[:n], wpos); werr != nil {
+						return &fatalErr{werr}
+					}
+					retries = 0
+					limiter.Take(ctx, n)
+				}
+				if rerr == io.EOF {
+					return nil
+				}
+				if rerr != nil {
+					return rerr
+				}
+			}
+		}()
+		if err == nil {
+			continue // loop re-checks remaining bytes (server may close early)
+		}
+		var fe *fatalErr
+		if errors.As(err, &fe) {
+			return fe.err
+		}
+		var he *HTTPStatusError
+		if errors.As(err, &he) && (he.Code == 403 || he.Code == 404 || he.Code == 410 || he.Code == 401) {
+			return err
+		}
+		if ctx.Err() != nil {
+			return nil
+		}
+		retries++
+		if retries > maxRetries {
+			return err
+		}
+		wait := time.Duration(1<<uint(min(retries, 5))) * time.Second
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(wait):
+		}
+	}
+	return nil
+}
+
+type fatalErr struct{ err error }
+
+func (e *fatalErr) Error() string { return e.err.Error() }
+
+func (it *Item) runSingle(ctx context.Context, part string) error {
+	it.lock()
+	it.Status = "Downloading"
+	it.Segments = nil
+	it.DoneBytes = 0
+	url := it.FinalURL
+	if url == "" {
+		url = it.URL
+	}
+	size := it.Size
+	it.unlock()
+	var wg sync.WaitGroup
+	var runErr error
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rctx, rcancel := context.WithCancel(ctx)
+		defer rcancel()
+		resp, err := it.request(rctx, url, -1, -1)
+		if err != nil {
+			runErr = err
+			return
+		}
+		defer resp.Body.Close()
+		f, err := os.Create(part)
+		if err != nil {
+			runErr = err
+			return
+		}
+		defer f.Close()
+		watchdog := time.AfterFunc(idleLimit, rcancel)
+		defer watchdog.Stop()
+		buf := make([]byte, chunkSize)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				watchdog.Reset(idleLimit)
+				if _, werr := f.Write(buf[:n]); werr != nil {
+					runErr = werr
+					return
+				}
+				it.lock()
+				it.DoneBytes += int64(n)
+				it.unlock()
+				limiter.Take(ctx, n)
+			}
+			if rerr == io.EOF {
+				break
+			}
+			if rerr != nil {
+				if ctx.Err() == nil {
+					runErr = rerr
+				}
+				return
+			}
+		}
+		it.lock()
+		got := it.DoneBytes
+		if size > 0 && got < size {
+			runErr = errors.New("connection closed before the file was complete")
+		} else {
+			it.Size = got
+		}
+		it.unlock()
+	}()
+	it.lock()
+	it.activeConns = 1
+	it.unlock()
+	it.monitor(ctx, &wg)
+	if ctx.Err() != nil {
+		return nil
+	}
+	return runErr
+}
+
+// monitor waits for workers while updating speed.
+func (it *Item) monitor(ctx context.Context, wg *sync.WaitGroup) {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	t := time.NewTicker(500 * time.Millisecond)
+	defer t.Stop()
+	it.lock()
+	last := it.downloadedLocked()
+	it.unlock()
+	lastT := time.Now()
+	for {
+		select {
+		case <-done:
+			return
+		case now := <-t.C:
+			it.lock()
+			cur := it.downloadedLocked()
+			inst := float64(cur-last) / now.Sub(lastT).Seconds()
+			if it.speed == 0 {
+				it.speed = inst
+			} else {
+				it.speed = 0.65*it.speed + 0.35*inst
+			}
+			if it.Kind == "file" && it.Resumable {
+				act := 0
+				for _, s := range it.Segments {
+					if s.Pos <= s.End {
+						act++
+					}
+				}
+				if act > it.Connections {
+					act = it.Connections
+				}
+				it.activeConns = act
+			}
+			it.unlock()
+			last, lastT = cur, now
+		}
+	}
+}
+
+// ------------------------------------------------------------------ limiter
+
+type rateLimiter struct {
+	mu    sync.Mutex
+	rate  float64 // bytes per second, 0 = unlimited
+	allow float64
+	last  time.Time
+}
+
+var limiter = &rateLimiter{last: time.Now()}
+
+func (l *rateLimiter) SetRate(bps float64) {
+	l.mu.Lock()
+	l.rate = bps
+	l.allow = 0
+	l.last = time.Now()
+	l.mu.Unlock()
+}
+
+func (l *rateLimiter) Take(ctx context.Context, n int) {
+	l.mu.Lock()
+	if l.rate <= 0 {
+		l.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	l.allow += now.Sub(l.last).Seconds() * l.rate
+	if l.allow > l.rate {
+		l.allow = l.rate
+	}
+	l.last = now
+	l.allow -= float64(n)
+	var wait time.Duration
+	if l.allow < 0 {
+		wait = time.Duration(-l.allow / l.rate * float64(time.Second))
+	}
+	l.mu.Unlock()
+	if wait > 0 {
+		select {
+		case <-ctx.Done():
+		case <-time.After(wait):
+		}
+	}
+}
