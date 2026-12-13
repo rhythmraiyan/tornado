@@ -619,7 +619,7 @@ func (m *Manager) PreviewInfo(it *Item) map[string]any {
 	var probeErr string
 	if kind == "file" && !probed {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		p, err := it.probe(ctx, url)
+		p, err := it.probe(ctx, it.resolveShareLink(ctx, url))
 		cancel()
 		if err == nil {
 			it.lock()
@@ -709,7 +709,7 @@ func (m *Manager) Refresh(it *Item, newURL string, headers map[string]string) er
 		}
 		probe := &Item{Headers: h, Size: -1}
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		p, err := probe.probe(ctx, newURL)
+		p, err := probe.probe(ctx, probe.resolveShareLink(ctx, newURL))
 		cancel()
 		if err != nil {
 			return err
