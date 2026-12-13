@@ -142,6 +142,8 @@
       <div class="pref"><div class="t"><div>Default quality</div><small>Used by the browser button and the clipboard.</small></div>
         <select class="mini" id="setQuality"><option value="best">Best</option><option value="1080p">1080p</option><option value="720p">720p</option><option value="480p">480p</option><option value="audio">Audio (MP3)</option></select></div>
       <div class="pref"><div class="t"><div>Prefer MP4 that plays everywhere</div><small>H.264 video + AAC audio. Turn off for 4K/8K (VP9/AV1).</small></div><div class="switch" data-key="compatible_video"></div></div>
+      <div class="pref"><div class="t"><div>Subtitles</div><small>Downloaded with each video and built into the file. The site's automatic captions are used when there are no others.</small></div>
+        <select class="mini" id="setSubs"><option value="">Off</option><option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option><option value="it">Italian</option><option value="ru">Russian</option><option value="ar">Arabic</option><option value="hi">Hindi</option><option value="bn">Bengali</option><option value="ur">Urdu</option><option value="id">Indonesian</option><option value="tr">Turkish</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option><option value="vi">Vietnamese</option></select></div>
       <div class="pref"><div class="t"><div>Use my browser's login</div><small>Fixes "confirm you're not a bot" and private videos. Firefox works best; close Chrome/Edge first.</small></div>
         <select class="mini" id="setCookies"><option value="">Off</option><option value="firefox">Firefox</option><option value="edge">Edge</option><option value="chrome">Chrome</option><option value="brave">Brave</option></select></div>
       <div class="pref"><div class="t"><div>Video engine</div><small id="setEngine">yt-dlp · Deno · FFmpeg</small></div><button class="btn" id="setUpdate" style="padding:0 12px">Update</button></div>
@@ -541,7 +543,7 @@ function openSettings(tab){
   $("#setFolder").textContent = s.folder; $("#setPick").style.display = S.native? "":"none";
   $$("#vSet .stepper").forEach(st=>st.querySelector("b").textContent=s[st.dataset.key]);
   $$("#vSet .switch[data-key]").forEach(sw=>sw.classList.toggle("on",!!s[sw.dataset.key]));
-  $("#setLimit").value = s.speed_limit_kbps||0; $("#setQuality").value = s.video_quality||"best"; $("#setCookies").value = s.cookies_from_browser||"";
+  $("#setLimit").value = s.speed_limit_kbps||0; $("#setQuality").value = s.video_quality||"best"; $("#setCookies").value = s.cookies_from_browser||""; $("#setSubs").value = s.subtitles||"";
   $("#setTypes").value = s.catch_types||""; $("#setSites").value = s.excluded_sites||"";
   $("#setProxyURL").value = s.proxy_url||""; syncProxy();
   $("#setEngine").textContent = S.videoAvailable ? ("yt-dlp" + (S.ffmpeg? " · FFmpeg":"") + " — ready") : "Not installed";
@@ -571,6 +573,7 @@ $$("#vSet .switch[data-key]").forEach(sw=>sw.onclick=()=>{ sw.classList.toggle("
 $("#setLimit").onchange = e => saveSet({speed_limit_kbps: Math.max(0, parseInt(e.target.value||"0",10)||0)});
 $("#setQuality").onchange = e => saveSet({video_quality:e.target.value});
 $("#setCookies").onchange = e => saveSet({cookies_from_browser:e.target.value});
+$("#setSubs").onchange = e => saveSet({subtitles:e.target.value});
 $("#setTypes").onchange = e => saveSet({catch_types:e.target.value.replace(/[.,]/g," ").trim()});
 $("#setSites").onchange = e => saveSet({excluded_sites:e.target.value.trim()});
 $("#setPick").onclick = async () => { const r = await act("pickFolder",{current:S.settings.folder}); if(r.folder){ await saveSet({folder:r.folder}); $("#setFolder").textContent=r.folder; } };

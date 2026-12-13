@@ -36,6 +36,7 @@ type Settings struct {
 	BrowserIntegration bool      `json:"browser_integration"`
 	VideoQuality       string    `json:"video_quality"`
 	CompatibleVideo    bool      `json:"compatible_video"`
+	Subtitles          string    `json:"subtitles"` // "" (off) or a language code such as "en"
 	StartWithWindows   bool      `json:"start_with_windows"`
 	CloseToTray        bool      `json:"close_to_tray"`
 	ShowProgress       bool      `json:"show_progress"`

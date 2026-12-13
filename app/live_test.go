@@ -3,6 +3,9 @@ package main
 import (
 	"context"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,21 +30,48 @@ func TestLivePlaylist(t *testing.T) {
 	}
 }
 
-func TestLiveVideoDownload(t *testing.T) {
+// liveDownload downloads one real video; YouTube's bot check (common from data centres,
+// rare at home) skips instead of failing.
+func liveDownload(t *testing.T, link, subs string) {
 	if os.Getenv("TORNADO_LIVE") == "" {
 		t.Skip("set TORNADO_LIVE=1")
 	}
 	m, _ := newTestManager(t)
-	// "Me at the zoo", 19 s: the first YouTube video
-	it := m.Add(AddOptions{URL: "https://www.youtube.com/watch?v=jNQXAC9IVRw", Video: true, Quality: "360p"})
+	if subs != "" {
+		setSubtitles(m, subs)
+	}
+	it := m.Add(AddOptions{URL: link, Video: true, Quality: "360p"})
 	for start := time.Now(); time.Since(start) < 4*time.Minute; time.Sleep(time.Second) {
 		switch v := it.View(); v.Status {
 		case "Completed":
-			t.Logf("downloaded: %+v", v)
+			fi, err := os.Stat(v.Path)
+			if err != nil || fi.Size() < 10000 {
+				t.Fatalf("no real file: %+v", v)
+			}
+			t.Logf("downloaded %s (%d bytes)", filepath.Base(v.Path), fi.Size())
+			if subs != "" {
+				out, _ := exec.Command("ffprobe", "-v", "error", "-select_streams", "s", "-show_entries", "stream=index:stream_tags=language", "-of", "csv=p=0", v.Path).Output()
+				t.Logf("subtitle tracks in the file: %q", strings.TrimSpace(string(out)))
+			}
 			return
 		case "Error", "Failed":
+			if strings.Contains(v.Error, "bot check") {
+				t.Skip("YouTube's bot check from this machine: " + v.Error)
+			}
 			t.Fatalf("failed: %+v", v)
 		}
 	}
 	t.Fatalf("still not done: %+v", it.View())
 }
+
+// "Me at the zoo", 19 s: the first YouTube video
+func TestLiveYouTubeVideo(t *testing.T) {
+	liveDownload(t, "https://www.youtube.com/watch?v=jNQXAC9IVRw", "")
+}
+
+func TestLiveYouTubeWithSubtitles(t *testing.T) {
+	liveDownload(t, "https://www.youtube.com/watch?v=jNQXAC9IVRw", "en")
+}
+
+// a Vimeo video with subtitles, used by yt-dlp's own tests
+func TestLiveVimeoWithSubtitles(t *testing.T) { liveDownload(t, "https://vimeo.com/76979871", "en") }
