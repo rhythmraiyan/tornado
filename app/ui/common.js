@@ -69,3 +69,37 @@ async function api(path, body){
 }
 const act = (name, p={}) => api("/api/"+name, p);
 document.addEventListener("contextmenu", e => { if(!/INPUT|TEXTAREA/.test(e.target.tagName)) e.preventDefault(); });
+
+// A small in-app question (the browser's own confirm() looks foreign in Tornado's windows).
+function ask(title, text, okLabel){
+  return new Promise(resolve => {
+    const v = document.createElement("div");
+    v.className = "veil";
+    v.innerHTML = `<div class="sheet" role="alertdialog" aria-modal="true"><h2></h2><p class="lead"></p>
+      <div class="sheet-foot"><button class="btn" data-no>Keep downloading</button><button class="btn blue" data-yes></button></div></div>`;
+    v.querySelector("h2").textContent = title;
+    v.querySelector(".lead").textContent = text;
+    v.querySelector("[data-yes]").textContent = okLabel;
+    const done = ok => { v.classList.remove("vis"); setTimeout(() => v.remove(), 200); document.removeEventListener("keydown", key, true); resolve(ok); };
+    const key = e => { if (e.key === "Escape") { e.preventDefault(); done(false); } };
+    v.querySelector("[data-no]").onclick = () => done(false);
+    v.querySelector("[data-yes]").onclick = () => done(true);
+    v.addEventListener("mousedown", e => { if (e.target === v) done(false); });
+    document.addEventListener("keydown", key, true);
+    document.body.append(v);
+    v.classList.add("show"); requestAnimationFrame(() => v.classList.add("vis"));
+    v.querySelector("[data-no]").focus();
+  });
+}
+
+// Pausing a download the server can't resume throws its progress away, so ask first (as IDM does).
+async function pauseDownload(d){
+  if (d && d.kind === "file" && !d.resumable && d.done > 0 && d.status === "Downloading") {
+    const site = hostOf(d.url);
+    const ok = await ask("This download can't be resumed",
+      `${site || "The server"} doesn't allow resuming this file, so pausing throws away the ${fmtBytes(d.done)} downloaded so far and it will start over next time.`,
+      "Pause anyway");
+    if (!ok) return;
+  }
+  return act("pause", {id: d.id});
+}

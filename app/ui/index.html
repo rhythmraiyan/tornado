@@ -293,7 +293,7 @@ function updateRow(r, d){
   setIf(r,"acts",d.status+d.awaitRefresh+d.speedLimitKB, () => {
     const a=r.querySelector(".acts"); a.innerHTML="";
     const add=(icon,title,fn,cls="")=>{ const b=el("button","round "+cls,I[icon]); b.title=title; b.onclick=e=>{e.stopPropagation();fn()}; a.append(b); };
-    if(isActive(d)) add("pause","Pause",()=>act("pause",{id:d.id}));
+    if(isActive(d)) add("pause","Pause",()=>pauseDownload(d));
     else if(d.status==="NeedsLogin") add("key","Sign in",()=>openLogin(d.id),"accent");
     else if(d.status==="Error" && d.kind==="file") add("refresh","Refresh link",()=>openRefresh(d.id),"accent");
     else if(d.status!=="Completed") add("play","Resume",()=>act("resume",{id:d.id}),"accent");
@@ -408,7 +408,7 @@ function renderInspector(){
   if(d.status==="Completed") add("blue wide","open","Open",()=>act("open",{id:d.id}));
   else if(d.status==="NeedsLogin") add("blue wide","key","Sign In…",()=>openLogin(d.id));
   else if(d.status==="Pending") add("blue wide","play","Start Download",()=>act("resume",{id:d.id}));
-  else if(isActive(d)) add("wide","pause","Pause",()=>act("pause",{id:d.id}));
+  else if(isActive(d)) add("wide","pause","Pause",()=>pauseDownload(d));
   else add("blue wide","play","Resume",()=>act("resume",{id:d.id}));
   add("","reveal","Show",()=>act("reveal",{id:d.id}));
   if(d.status!=="Completed") add("","window","Window",()=>act("showProgress",{id:d.id}));
@@ -665,7 +665,7 @@ document.addEventListener("keydown", e => {
   if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="n"){ e.preventDefault(); openAdd(); }
   else if((e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="f"){ e.preventDefault(); $("#q").focus(); }
   else if(e.key==="Escape"){ const v=document.querySelector(".veil.show"); if(v) closeSheet(v); else { selected=null; render(); } }
-  else if(!typing && selected && e.key===" "){ e.preventDefault(); const d=byId(selected); if(d) act(isActive(d)?"pause":"resume",{id:d.id}); }
+  else if(!typing && selected && e.key===" "){ e.preventDefault(); const d=byId(selected); if(d) (isActive(d)? pauseDownload(d) : act("resume",{id:d.id})); }
   else if(!typing && selected && (e.key==="Delete")) askRemove(selected);
   else if(!typing && (e.ctrlKey||e.metaKey) && e.key.toLowerCase()==="v"){ navigator.clipboard && navigator.clipboard.readText().then(t=>{ if(/^https?:\/\//.test(t.trim())) openAdd(t.trim()); }).catch(()=>{}); }
 });

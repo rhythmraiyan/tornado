@@ -109,7 +109,7 @@ function foot(d){
   t.onclick = () => { showDetails=!showDetails; $("#details").classList.toggle("show",showDetails); sigFoot=""; foot(d); };
   t.style.marginRight="auto"; f.append(t);
   btn("danger", "Cancel", () => { act("remove",{id:ID}); });
-  if(isActive(d)) btn("", "Pause", () => act("pause",{id:ID}));
+  if(isActive(d)) btn("", "Pause", () => pauseDownload(d));
   else btn("blue", "Resume", () => act("resume",{id:ID}));
 }
 
