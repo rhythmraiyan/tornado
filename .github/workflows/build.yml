@@ -89,6 +89,8 @@ jobs:
             dist/tornado-extension-*.zip
             dist/SHA256SUMS.txt
           generate_release_notes: true
+          # a tag like v2.2.0-beta.1 is a pre-release: the updater never offers it
+          prerelease: ${{ contains(github.ref_name, '-') }}
 
   macos:
     runs-on: macos-latest
@@ -155,3 +157,4 @@ jobs:
           files: |
             dist/Tornado-*-mac.dmg
             dist/SHA256SUMS-mac.txt
+          prerelease: ${{ contains(github.ref_name, '-') }}
