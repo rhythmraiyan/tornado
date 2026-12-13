@@ -169,8 +169,14 @@ func (s *winShell) Run(background bool) {
 	s.mainHwnd = uintptr(w.Window())
 	styleWindow(s.mainHwnd)
 	sc := dpiScale(s.mainHwnd)
-	w.SetSize(int(1180*sc), int(760*sc), webview2.HintNone)
-	w.SetSize(int(860*sc), int(560*sc), webview2.HintMin)
+	// never larger than the screen's work area: on a small or zoomed screen a too-tall
+	// window gets its title bar pushed off the top, and then it can't be moved
+	var wa rect
+	pSystemParametersInf.Call(0x0030, 0, uintptr(unsafe.Pointer(&wa)), 0) // SPI_GETWORKAREA
+	fitW, fitH := fitSize(int(1180*sc), int(760*sc), int(wa.R-wa.L), int(wa.B-wa.T))
+	minW, minH := fitSize(int(860*sc), int(560*sc), fitW, fitH)
+	w.SetSize(fitW, fitH, webview2.HintNone)
+	w.SetSize(minW, minH, webview2.HintMin)
 	webview2.SetCloseHandler(w, func() bool {
 		if currentSettings().CloseToTray {
 			pShowWindow.Call(s.mainHwnd, 0) // SW_HIDE
@@ -180,8 +186,8 @@ func (s *winShell) Run(background bool) {
 		return false
 	})
 	w.Navigate(fmt.Sprintf("http://127.0.0.1:%d%s", BridgePort, startPage))
+	s.center(s.mainHwnd) // also when starting in the tray: the size changed above
 	if !background {
-		s.center(s.mainHwnd)
 		pShowWindow.Call(s.mainHwnd, 5)
 		pSetForeground.Call(s.mainHwnd)
 	}
