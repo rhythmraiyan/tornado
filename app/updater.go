@@ -88,7 +88,8 @@ func (m *Manager) maybeCheckUpdates(s Settings) {
 			}
 		}()
 	}
-	if toolDue && VideoAvailable() && !strings.Contains(AppVersion, "dev") {
+	// (skipped only in a local build: CI dev builds are what testers run every day)
+	if toolDue && VideoAvailable() && !strings.HasSuffix(AppVersion, "-dev") {
 		go func() {
 			time.Sleep(2 * time.Minute)
 			if out, err := UpdateVideoEngine(); err == nil {

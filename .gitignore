@@ -7,3 +7,4 @@ go.sum.bak
 *.log
 .DS_Store
 Thumbs.db
+/app/app
