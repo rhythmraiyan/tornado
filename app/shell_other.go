@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !(darwin && cgo)
 
 package main
 
@@ -11,6 +11,9 @@ import (
 )
 
 const isWindows = false
+
+// hasNativeUI: the shell can show native dialogs such as the folder picker.
+const hasNativeUI = false
 
 func platformName() string { return "other" }
 
@@ -58,16 +61,3 @@ func (s *otherShell) DetectBrowsers() []map[string]string {
 	return []map[string]string{{"id": "chrome", "name": "Google Chrome"}, {"id": "edge", "name": "Microsoft Edge"}}
 }
 func (s *otherShell) OpenBrowserExtensions(string) bool { return false }
-
-func systemProxy() string      { return "" }
-func hideWindow(cmd *exec.Cmd) {}
-func killTree(cmd *exec.Cmd) error {
-	if cmd.Process != nil {
-		return cmd.Process.Kill()
-	}
-	return nil
-}
-func userDownloadsDir() string { return "" }
-func runUninstall()            {}
-func fatalBox(msg string)      { fmt.Fprintln(os.Stderr, msg) }
-func scanFile(string) string   { return "" }

@@ -1,7 +1,7 @@
 <p align="center"><img src="app/ui/icon.png" width="96" alt="Tornado"></p>
 
 <h1 align="center">Tornado</h1>
-<p align="center"><b>A fast, free, open-source download manager for Windows.</b><br>
+<p align="center"><b>A fast, free, open-source download manager for Windows and macOS.</b><br>
 Multi-connection downloads, pause and resume, videos from 1,800+ sites, and a browser extension. No ads, no trial, no nag screens.</p>
 
 <p align="center"><img src="docs/screenshots/main-light.png" width="820" alt="Tornado main window"></p>
@@ -46,6 +46,14 @@ Download `Tornado-Setup-x.y.z.exe` from [Releases](../../releases) and run it.
 
 Then add the extension: open Tornado → **Browser Extension** and follow the steps (about a minute).
 
+### macOS (11 Big Sur or later, Apple silicon and Intel)
+
+Download `Tornado-x.y.z-mac.dmg` from [Releases](../../releases), open it and drag **Tornado** to **Applications**.
+
+> Until releases are signed with an Apple Developer ID, macOS says it can't check Tornado for malware. The first time, **right-click Tornado → Open → Open** (on macOS 15 and later: open it once, then **System Settings → Privacy & Security → Open Anyway**). After that it opens normally.
+
+Tornado lives in the menu bar. The extension works the same in Chrome, Edge, Brave and Firefox on a Mac (Safari is not supported yet).
+
 ## Build from source
 
 Requirements: **Go 1.24+** on Windows.
@@ -59,24 +67,34 @@ powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 
 Use `-SkipTools` for a fast build without yt-dlp, Deno and FFmpeg.
 
-Every push runs the engine test suite (Linux with the race detector, and Windows), builds the installer on Windows and smoke-tests the app. Publishing a GitHub Release builds and attaches the installer automatically.
+On a Mac (Go 1.24+ and the Xcode command line tools):
+
+```bash
+scripts/build-mac.sh 2.2.0
+# -> dist/Tornado.app and dist/Tornado-2.2.0-mac.dmg (universal: Apple silicon + Intel)
+```
+
+Add `--skip-tools` after the version for a fast build without the video tools. Set `MAC_SIGN_ID` to a "Developer ID Application" identity to sign for Gatekeeper; without it the app is signed ad hoc.
+
+Every push runs the engine test suite (Linux with the race detector, Windows and macOS), builds the Windows installer and the Mac disk image, and smoke-tests both apps. Publishing a GitHub Release builds and attaches both automatically.
 
 ```powershell
 cd app; go test ./...   # 14 engine tests: multi-connection, resume after restart, 429 backoff, HTTP login, speed limits, encrypted secrets…
 ```
 
-The download engine also builds on Linux/macOS for development (`cd app && go run .` serves the UI at `http://127.0.0.1:47321`).
+The download engine also builds on Linux for development (`cd app && go run .` serves the UI at `http://127.0.0.1:47321`).
 
 ## Project layout
 
 | Path | What |
 |---|---|
-| `app/` | Tornado.exe: engine (`engine.go`), video (`video.go`), queue, scheduler and settings (`manager.go`), local API (`server.go`), Windows shell (`shell_windows.go`) |
+| `app/` | Tornado.exe: engine (`engine.go`), video (`video.go`), queue, scheduler and settings (`manager.go`), local API (`server.go`), Windows shell (`shell_windows.go`), Mac shell (`shell_darwin*.go`, Cocoa + WebKit) |
 | `app/ui/` | The interface (HTML/CSS/JS, embedded in the exe) |
 | `setup/` | Tornado-Setup.exe: per-user installer with its own WebView2 UI |
 | `extension/` | Browser extension (MV3) for Chrome/Edge/Brave and Firefox |
 | `third_party/go-webview2/` | Patched fork of go-webview2; see [PATCHES.md](third_party/go-webview2/PATCHES.md) |
 | `scripts/build.ps1` | One-command Windows build, also used by CI |
+| `scripts/build-mac.sh` | One-command Mac build (app bundle + disk image), also used by CI |
 
 ## How the pieces talk
 

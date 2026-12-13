@@ -15,3 +15,9 @@ FFmpeg — video/audio merging and conversion (GPL build from yt-dlp/FFmpeg-Buil
 
 Tornado's own window uses Microsoft Edge WebView2 and the go-webview2 library (MIT),
 and fyne.io/systray (Apache 2.0).
+
+On a Mac, the same programs are bundled inside Tornado.app (Contents/Resources/bin):
+yt-dlp (yt-dlp_macos), Deno (official Apple builds, combined for Apple silicon and Intel),
+and FFmpeg 6.1.1 GPL builds as packaged by ffmpeg-static
+(https://github.com/eugeneware/ffmpeg-static, License: GPL v3).
+Tornado's Mac window uses Apple's WebKit, which is part of macOS.

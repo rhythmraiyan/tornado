@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,10 +19,14 @@ import (
 )
 
 // Paths of bundled tools (next to Tornado.exe in bin\), falling back to PATH.
+// On a Mac a self-updated yt-dlp copy kept with the user's data comes first.
 func toolPath(name string) string {
 	exe := name
 	if isWindows {
 		exe += ".exe"
+	}
+	if runtime.GOOS == "darwin" && name == "yt-dlp" && exists(ownedYtdlp()) {
+		return ownedYtdlp()
 	}
 	if p := filepath.Join(binDir(), exe); exists(p) {
 		return p
@@ -510,6 +516,14 @@ func updateVideoEngine(ctx context.Context) (string, error) {
 	if y == "" {
 		return "", errors.New("video engine not installed")
 	}
+	if runtime.GOOS == "darwin" && y != ownedYtdlp() {
+		// The app bundle is sealed by its code signature, and rewriting a file inside it
+		// can stop macOS from opening Tornado: update a copy kept with the user's data.
+		if err := copyExecutable(y, ownedYtdlp()); err != nil {
+			return "", err
+		}
+		y = ownedYtdlp()
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, y, "-U")
@@ -521,4 +535,33 @@ func updateVideoEngine(ctx context.Context) (string, error) {
 	s := strings.TrimSpace(string(out))
 	lines := strings.Split(s, "\n")
 	return strings.TrimSpace(lines[len(lines)-1]), err
+}
+
+func ownedYtdlp() string { return filepath.Join(dataDir(), "bin", "yt-dlp") }
+
+// copyExecutable copies an executable file, replacing dst in one step.
+func copyExecutable(src, dst string) error {
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	tmp := dst + ".part"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o755)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
 }

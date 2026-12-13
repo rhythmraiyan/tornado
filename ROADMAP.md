@@ -14,6 +14,7 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 - 🐛 Fixed: concurrent saves could tear `state.json` and lose the download list (found by the race detector)
 
 ## Done in 2.2
+- ✅ **Tornado for Mac**: one universal app (Apple silicon and Intel, macOS 11+), menu bar item, Keychain-sealed logins, disk image built and smoke-tested in CI. Needs an Apple Developer ID (owner action) to open without the right-click step
 - ✅ **Batch downloads** with `[001-120]` / `[a-f]` ranges (IDM's "Add batch download")
 - ✅ **Command line**: `Tornado.exe <url>`, `--add`, `--folder`, `--video`, `--quality`, `--paused` (IDM's `/d /p /a`)
 - ✅ **HTTP Digest login** (#9, partial: no FTP/NTLM yet)
@@ -67,7 +68,7 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 | **Mirrors**: same file from several URLs at once | Faster and survives a dead mirror |
 | **Cloud link resolvers**: Mega, OneDrive (Google Drive, Dropbox, MediaFire and GitHub are done) | Paste the share link, get the file |
 | **Torrent / magnet** support | IDM has none |
-| **Cross-platform** (macOS, Linux): engine is already portable Go, UI is web | IDM is Windows-only |
+| **Cross-platform**: macOS is done (2.2); Linux next. Engine is portable Go, UI is web | IDM is Windows-only |
 | **Phone remote**: queue downloads on the PC from your phone (QR pairing) | Start the 10 GB file from bed |
 | **After-download actions**: auto-extract archives, Microsoft Defender scan, auto-verify checksums found on the page | Fewer manual steps, safer |
 | **Smart scheduling**: pause on metered connections or battery, off-peak windows | Respects data caps |
@@ -92,7 +93,7 @@ MDM ([anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownlo
 | P2 | Download list backup / import; export an unfinished download to another PC | |
 | P2 | Statistics; "why can't it connect" diagnosis (firewall, antivirus, VPN) | |
 | P2 | Phone remote, headless/Docker, aria2 RPC, MCP server for AI assistants | |
-| P2 | Portable zip, ARM64 and 32-bit builds, Linux/macOS packages | Tornado's engine is portable Go; UI shell is Windows-only |
+| P2 | Portable zip, ARM64 and 32-bit builds, Linux packages | macOS app is done (2.2); Linux needs a GTK/WebKit shell |
 
 Where Tornado is ahead of MDM: self-repairing video engine (updates yt-dlp and retries by itself), If-Range integrity on every piece, Google Drive / Dropbox / MediaFire share links, Microsoft Defender scan and Mark-of-the-Web, a much smaller codebase to maintain.
 

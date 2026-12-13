@@ -633,7 +633,7 @@ func (s *Server) state(since int) map[string]any {
 	s.m.mu.Unlock()
 	return map[string]any{"downloads": views, "settings": currentSettings(), "totalSpeed": s.m.TotalSpeed(),
 		"clipboard": clip, "events": ev, "eventSeq": seq, "videoAvailable": VideoAvailable(),
-		"ffmpeg": toolPath("ffmpeg") != "", "native": isWindows, "version": AppVersion,
+		"ffmpeg": toolPath("ffmpeg") != "", "native": hasNativeUI, "version": AppVersion,
 		"grab": grab, "grabPage": grabPage, "platform": platformName(), "update": currentUpdate()}
 }
 

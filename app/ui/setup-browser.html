@@ -57,7 +57,7 @@ function steps(b){
   const S = chromium ? [
     ["Open the extensions page", `Opens <code>${page}</code> in ${name}.`, [["blue","Open "+name+" Extensions",()=>openB(b)],["","Copy address",()=>copy(page)]]],
     ["Turn on Developer mode", b==="edge" ? "The switch is in the left sidebar." : "The switch is in the top-right corner of the page.", []],
-    ["Click “Load unpacked” and choose the Tornado folder", "Tornado opens the folder for you — select it and press Select Folder.", [["","Show Tornado Folder",()=>act("openExtensionFolder",{browser:"chrome"})]]],
+    ["Click “Load unpacked” and choose the Tornado folder", "Tornado opens the folder for you — select it and confirm.", [["","Show Tornado Folder",()=>act("openExtensionFolder",{browser:"chrome"})]]],
     ["Pin it", "Click the puzzle icon in the toolbar and pin Tornado. That's it — try downloading something.", []],
   ] : [
     ["Open the add-on debugging page", `Opens <code>${page}</code> in Firefox.`, [["blue","Open Firefox Add-ons",()=>openB(b)],["","Copy address",()=>copy(page)]]],

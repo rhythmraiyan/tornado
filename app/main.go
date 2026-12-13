@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strings"
 	"time"
 )
 
@@ -47,13 +48,56 @@ func exeDir() string {
 	return filepath.Dir(p)
 }
 
-func binDir() string { return filepath.Join(exeDir(), "bin") }
+// resourceDir holds the bundled tools and extension: next to Tornado.exe on Windows,
+// in Contents/Resources inside a macOS app bundle.
+func resourceDir() string {
+	d := exeDir()
+	if r := filepath.Join(d, "..", "Resources"); runtime.GOOS == "darwin" && exists(filepath.Join(r, "bin")) {
+		return filepath.Clean(r)
+	}
+	return d
+}
+
+func binDir() string { return filepath.Join(resourceDir(), "bin") }
 
 func extensionDir(browser string) string {
+	name := "chrome-edge"
 	if browser == "firefox" {
-		return filepath.Join(exeDir(), "extension", "firefox")
+		name = "firefox"
 	}
-	return filepath.Join(exeDir(), "extension", "chrome-edge")
+	src := filepath.Join(resourceDir(), "extension", name)
+	if runtime.GOOS == "darwin" && strings.Contains(src, ".app/") {
+		// A browser's folder picker shows Tornado.app as one file, so "Load unpacked" can't
+		// reach inside it: browsers load a copy kept with the user's data, refreshed at
+		// every start so an updated app updates the extension too.
+		dst := filepath.Join(dataDir(), "extension", name)
+		if err := syncDir(src, dst); err == nil {
+			return dst
+		}
+	}
+	return src
+}
+
+// syncDir copies the files of src into dst, writing only those that differ.
+func syncDir(src, dst string) error {
+	return filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(src, p)
+		out := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(out, 0o755)
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		if old, err := os.ReadFile(out); err == nil && bytes.Equal(old, b) {
+			return nil
+		}
+		return os.WriteFile(out, b, 0o644)
+	})
 }
 
 func dataDir() string {
@@ -61,6 +105,9 @@ func dataDir() string {
 	if base == "" {
 		h, _ := os.UserHomeDir()
 		base = filepath.Join(h, ".config")
+		if runtime.GOOS == "darwin" {
+			base = filepath.Join(h, "Library", "Application Support")
+		}
 	}
 	d := filepath.Join(base, AppName)
 	_ = os.MkdirAll(d, 0o755)
@@ -153,6 +200,9 @@ func main() {
 	}
 	// keep "start with Windows" in sync with the setting
 	sh.SetAutostart(currentSettings().StartWithWindows)
+	if runtime.GOOS == "darwin" {
+		go func() { extensionDir("chrome"); extensionDir("firefox") }()
+	}
 	go m.Loop()
 	sh.Run(background)
 	m.PauseAll()

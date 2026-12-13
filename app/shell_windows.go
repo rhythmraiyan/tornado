@@ -23,6 +23,9 @@ import (
 
 const isWindows = true
 
+// hasNativeUI: the shell can show native dialogs such as the folder picker.
+const hasNativeUI = true
+
 func platformName() string { return "windows" }
 
 //go:embed tornado.ico

@@ -67,6 +67,7 @@ echo "TORNADOFILE|$f"
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_MODE", mode)
+	t.Setenv("APPDATA", t.TempDir()) // a Mac keeps its updated yt-dlp copy here: one per test
 	repairMu.Lock()
 	lastRepair = time.Time{}
 	repairMu.Unlock()
