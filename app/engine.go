@@ -73,6 +73,8 @@ type Item struct {
 	Quality      string            `json:"quality,omitempty"`
 	DoneBytes    int64             `json:"doneBytes,omitempty"` // single stream / video
 	SHA256       string            `json:"sha256,omitempty"`
+	ETag         string            `json:"etag,omitempty"`         // the file's version, as the server named it
+	LastModified string            `json:"lastModified,omitempty"` // when the server says the file last changed
 	FromBrowser  bool              `json:"fromBrowser,omitempty"`
 	ShowWindow   bool              `json:"-"`
 	itemLim      *rateLimiter
@@ -90,6 +92,7 @@ type Item struct {
 	awaitRefresh bool
 	phaseBase    int64            // video: bytes of finished earlier phases
 	relinked     bool             // already fetched a fresh address after this one expired
+	noIfRange    bool             // the server's validators proved unreliable: don't send If-Range
 	wwwAuth      string           // last login challenge from the server
 	digest       *digestChallenge // set once the server asked for Digest login
 	mgr          *Manager
@@ -347,6 +350,12 @@ func (it *Item) requestOnce(ctx context.Context, url string, start, end int64) (
 		} else {
 			req.Header.Set("Range", fmt.Sprintf("bytes=%d-", start))
 		}
+		// "only if it is still the same file": a server whose file was replaced answers
+		// with the whole new file (200) instead of a piece of it, so pieces of two
+		// different files can never be stitched together into a corrupt download
+		if v := it.ifRangeValue(); v != "" && ctx.Value(probing{}) == nil {
+			req.Header.Set("If-Range", v)
+		}
 	}
 	resp, err := httpClient().Do(req)
 	if err != nil {
@@ -369,6 +378,63 @@ func (it *Item) requestOnce(ctx context.Context, url string, start, end int64) (
 		return nil, he
 	}
 	return resp, nil
+}
+
+// probing marks requests that look at a file rather than download a piece of it.
+type probing struct{}
+
+// ifRangeValue is the validator to send in If-Range: a strong ETag, else Last-Modified.
+func (it *Item) ifRangeValue() string {
+	it.lock()
+	defer it.unlock()
+	if it.noIfRange {
+		return ""
+	}
+	if it.ETag != "" && !strings.HasPrefix(it.ETag, "W/") {
+		return it.ETag
+	}
+	return it.LastModified
+}
+
+// errFileChanged: the file on the server is no longer the one being downloaded.
+var errFileChanged = errors.New("the file on the server changed")
+
+// rangeRefused decides what a 200 in answer to a range request means. With If-Range
+// sent it usually means the file changed; but some server farms give each machine its
+// own ETag for the same file, so the answer is checked against the size and date first.
+func (it *Item) rangeRefused(resp *http.Response) error {
+	it.lock()
+	defer it.unlock()
+	if resp.Request == nil || resp.Request.Header.Get("If-Range") == "" {
+		return errors.New("server ignored range request")
+	}
+	newLM, newTag := resp.Header.Get("Last-Modified"), resp.Header.Get("ETag")
+	changed := resp.ContentLength > 0 && it.Size > 0 && resp.ContentLength != it.Size
+	switch {
+	case changed:
+	case it.LastModified != "" && newLM != "":
+		changed = !sameTime(newLM, it.LastModified)
+	case it.ETag != "" && newTag != "":
+		changed = newTag != it.ETag
+	}
+	if changed {
+		logf("%s the file on the server changed (size %d→%d, ETag %q→%q, Last-Modified %q→%q)", it.logTagLocked(),
+			it.Size, resp.ContentLength, it.ETag, newTag, it.LastModified, newLM)
+		return &fatalErr{errFileChanged}
+	}
+	// same size and date: the validator itself is unreliable here; carry on without it
+	logf("%s server refused If-Range for an unchanged file (ETag %q→%q); not using it again", it.logTagLocked(), it.ETag, newTag)
+	it.noIfRange = true
+	return errors.New("server ignored range request")
+}
+
+func sameTime(a, b string) bool {
+	ta, e1 := http.ParseTime(a)
+	tb, e2 := http.ParseTime(b)
+	if e1 != nil || e2 != nil {
+		return a == b
+	}
+	return ta.Equal(tb)
 }
 
 // parseRetryAfter reads Retry-After as seconds or as an HTTP date. 0 = absent or invalid.
@@ -399,15 +465,19 @@ type probeResult struct {
 	resumable bool
 	filename  string
 	ctype     string
+	etag      string
+	modified  string
 }
 
 func (it *Item) probe(ctx context.Context, url string) (*probeResult, error) {
+	ctx = context.WithValue(ctx, probing{}, true)
 	resp, err := it.request(ctx, url, 0, -1)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	r := &probeResult{finalURL: resp.Request.URL.String(), size: -1, ctype: resp.Header.Get("Content-Type")}
+	r := &probeResult{finalURL: resp.Request.URL.String(), size: -1, ctype: resp.Header.Get("Content-Type"),
+		etag: resp.Header.Get("ETag"), modified: resp.Header.Get("Last-Modified")}
 	defer func() {
 		logf("%s probe: HTTP %d, %s, length=%d, Accept-Ranges=%q, Content-Range=%q → size=%d resumable=%v",
 			it.logTag(), resp.StatusCode, trunc(r.ctype, 60), resp.ContentLength, resp.Header.Get("Accept-Ranges"),
@@ -457,6 +527,7 @@ func (it *Item) runFile(ctx context.Context) error {
 		// a web page instead of a file usually means the link needs the browser
 		it.lock()
 		it.FinalURL, it.Size, it.Resumable = p.finalURL, p.size, p.resumable
+		it.ETag, it.LastModified, it.noIfRange = p.etag, p.modified, false
 		if it.Filename == "" {
 			it.Filename = p.filename
 		}
@@ -547,6 +618,13 @@ func (it *Item) refreshAddress(ctx context.Context, original string) error {
 	if size > 0 && p.size > 0 && p.size != size {
 		logf("%s the link now leads to a different file (%d bytes, was %d)", it.logTag(), p.size, size)
 		return errSizeChanged
+	}
+	it.lock()
+	lm := it.LastModified
+	it.unlock()
+	if lm != "" && p.modified != "" && !sameTime(lm, p.modified) {
+		logf("%s the file behind the link changed (Last-Modified %q, was %q)", it.logTag(), p.modified, lm)
+		return errFileChanged
 	}
 	it.lock()
 	it.FinalURL = p.finalURL
@@ -750,7 +828,7 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 			defer resp.Body.Close()
 			if resp.StatusCode != 206 {
 				logf("%s part %d-%d: server answered HTTP %d instead of 206 to a range request", it.logTag(), start, end, resp.StatusCode)
-				return errors.New("server ignored range request")
+				return it.rangeRefused(resp)
 			}
 			watchdog := time.AfterFunc(idleLimit, rcancel)
 			defer watchdog.Stop()
