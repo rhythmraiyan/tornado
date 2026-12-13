@@ -74,6 +74,28 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 | **Command line + local API docs** (`tornado add <url>`) | Scriptable; power users and other apps can integrate |
 | **Smaller install**: FFmpeg "essentials" build, tools downloaded on first video | 137 MB setup → ~25 MB |
 
+## Against Mister Download Manager (MDM)
+MDM ([anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownloadmanager), Rust, GPL, ~24k stars) is the strongest open-source IDM alternative, yet it doesn't beat IDM either. The goal stays beating IDM, so its list is a source of ideas, not a target: core speed, start-up time, catching every download and video reliability come first. What it has that Tornado doesn't, ranked by what users feel:
+
+| Priority | Gap | Notes |
+|---|---|---|
+| P0 | **Extension in the Chrome Web Store and Firefox Add-ons** | Tornado still needs "Load unpacked". Needs a store account (owner action); the packaging is ready |
+| P0 | **Signed builds / SmartScreen** | Neither is signed yet; MDM documents a code-signing policy |
+| P0 | **Torrents and magnet links** | Large: a Go torrent library (anacrolix/torrent) |
+| P1 | **Video playlists, subtitles, audio-only / video-only**, real quality list in the popup | yt-dlp already does it; Tornado needs the options and one item per playlist entry |
+| P1 | **Preview while downloading** (play a video from the start as it arrives) | Sequential first parts, open with the player |
+| P1 | **Site rules**: User-Agent, headers, connections, proxy per site; **mirrors** | |
+| P1 | **Auto-extract archives** after download; GitHub release / "Index of" / FTP folder listing in Grab Links | |
+| P1 | **Several queues**, scheduler that wakes the PC; **mini mode** window | Tornado has one queue and one schedule |
+| P2 | Translations (MDM: 87 languages), keyboard and screen-reader support, themes | |
+| P2 | Finished downloads whose file is gone greyed out, **Delete Missing**, delete to Recycle Bin | |
+| P2 | Download list backup / import; export an unfinished download to another PC | |
+| P2 | Statistics; "why can't it connect" diagnosis (firewall, antivirus, VPN) | |
+| P2 | Phone remote, headless/Docker, aria2 RPC, MCP server for AI assistants | |
+| P2 | Portable zip, ARM64 and 32-bit builds, Linux/macOS packages | Tornado's engine is portable Go; UI shell is Windows-only |
+
+Where Tornado is ahead of MDM: self-repairing video engine (updates yt-dlp and retries by itself), If-Range integrity on every piece, Google Drive / Dropbox / MediaFire share links, Microsoft Defender scan and Mark-of-the-Web, a much smaller codebase to maintain.
+
 ## Already better than IDM
 - Free and open source (MIT); no trial, no fake-serial nag.
 - Videos from 1,800+ sites, including streams (HLS/DASH), with quality choice and MP3.
