@@ -42,6 +42,8 @@ var (
 
 	pShowWindow          = user32.NewProc("ShowWindow")
 	pSetForeground       = user32.NewProc("SetForegroundWindow")
+	pGetForeground       = user32.NewProc("GetForegroundWindow")
+	pGetWindowPid        = user32.NewProc("GetWindowThreadProcessId")
 	pIsIconic            = user32.NewProc("IsIconic")
 	pMessageBoxW         = user32.NewProc("MessageBoxW")
 	pOpenClipboard       = user32.NewProc("OpenClipboard")
@@ -470,6 +472,11 @@ func (s *winShell) ReadClipboard() string {
 		return ""
 	}
 	s.lastSeq = seq
+	// Open, read and close must happen on one OS thread: Go may move a goroutine between
+	// threads, and a CloseClipboard from another thread fails and leaves the clipboard
+	// locked, so copy and paste stop working in other programs.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if r, _, _ := pOpenClipboard.Call(0); r == 0 {
 		return ""
 	}
@@ -491,6 +498,8 @@ func (s *winShell) ReadClipboard() string {
 }
 
 func (s *winShell) WriteClipboard(text string) {
+	runtime.LockOSThread() // see ReadClipboard
+	defer runtime.UnlockOSThread()
 	if r, _, _ := pOpenClipboard.Call(0); r == 0 {
 		return
 	}
@@ -503,6 +512,9 @@ func (s *winShell) WriteClipboard(text string) {
 		return
 	}
 	p, _, _ := pGlobalLock.Call(h)
+	if p == 0 {
+		return
+	}
 	copy(unsafe.Slice((*uint16)(unsafe.Pointer(p)), len(u)), u)
 	pGlobalUnlock.Call(h)
 	pSetClipboardData.Call(13, h)
@@ -679,7 +691,21 @@ func comCall(obj uintptr, idx int, args ...uintptr) uintptr {
 	return r
 }
 
+// pickerOwner is the Tornado window the user is in (the always-on-top "Download File
+// Info" dialog, say), so the folder picker opens in front of it, not hidden behind it.
+func (s *winShell) pickerOwner() uintptr {
+	if fg, _, _ := pGetForeground.Call(); fg != 0 {
+		var pid uint32
+		pGetWindowPid.Call(fg, uintptr(unsafe.Pointer(&pid)))
+		if int(pid) == os.Getpid() {
+			return fg
+		}
+	}
+	return s.mainHwnd
+}
+
 func (s *winShell) PickFolder(current string) string {
+	owner := s.pickerOwner()
 	res := make(chan string, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -705,7 +731,7 @@ func (s *winShell) PickFolder(current string) string {
 				comCall(item, 2)
 			}
 		}
-		if hr := comCall(dlg, 3, s.mainHwnd); hr != 0 { // Show
+		if hr := comCall(dlg, 3, owner); hr != 0 { // Show
 			res <- ""
 			return
 		}

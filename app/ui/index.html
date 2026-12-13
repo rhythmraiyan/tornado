@@ -477,7 +477,9 @@ async function poll(){
 }
 
 /* ---------- sheets */
-function openSheet(id){ $$(".pop.show").forEach(p=>p.classList.remove("show")); const v=$(id); v.classList.add("show"); requestAnimationFrame(()=>v.classList.add("vis")); }
+function openSheet(id){ $$(".pop.show").forEach(p=>p.classList.remove("show")); const v=$(id);
+  $$(".veil.show").forEach(o=>{ if(o!==v) o.classList.remove("show","vis"); }); // one sheet at a time
+  v.classList.add("show"); requestAnimationFrame(()=>v.classList.add("vis")); }
 function closeSheet(v){ v.classList.remove("vis"); setTimeout(()=>v.classList.remove("show"),200); }
 $$(".veil").forEach(v=>{ v.addEventListener("mousedown",e=>{ if(e.target===v) closeSheet(v); });
   v.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>closeSheet(v)); });

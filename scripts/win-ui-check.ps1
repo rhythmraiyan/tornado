@@ -56,6 +56,20 @@ Invoke-WebRequest -UseBasicParsing -Headers $Ext "$Api/show" | Out-Null
 Shot "1-main-window" 4
 Post "/add" '{"url":"http://127.0.0.1:8765/Big%20Installer.exe","referrer":"http://127.0.0.1:8765/"}'
 Shot "2-new-download-from-browser" 3
+# click "Change..." in that dialog: the folder picker must open in front of it
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public static class Mouse {
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, UIntPtr e);
+  public static void Click(int x, int y) { SetCursorPos(x, y); mouse_event(2, 0, 0, 0, UIntPtr.Zero); mouse_event(4, 0, 0, 0, UIntPtr.Zero); }
+}
+"@
+$sc = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+[Mouse]::Click([int]($sc.Width / 2 + 206), [int]($sc.Height / 2 - 5))  # "Change..." in the centered 560x440 dialog
+Shot "2b-folder-picker" 3
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}")
+Start-Sleep 1
 Post "/cli" '{"urls":["http://127.0.0.1:8765/Movie.mkv"]}'
 Shot "3-download-running" 6
 Post "/grab" '{"links":["http://127.0.0.1:8765/a.zip","http://127.0.0.1:8765/b.pdf","http://127.0.0.1:8765/c.mp3"],"pageUrl":"http://127.0.0.1:8765/"}'
