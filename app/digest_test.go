@@ -67,13 +67,13 @@ func TestDigestLogin(t *testing.T) {
 	if v.Status != "NeedsLogin" {
 		t.Fatalf("expected a login request, got %s", v.Status)
 	}
-	if err := m.SetLogin(it, "ana", "wrong"); err != nil {
+	if err := m.SetLogin(it, "ana", "wrong", false); err != nil {
 		t.Fatal(err)
 	}
 	if v = waitDone(t, it, 10*time.Second); v.Status != "NeedsLogin" {
 		t.Fatalf("wrong password must ask again, got %s %s", v.Status, v.Error)
 	}
-	if err := m.SetLogin(it, "ana", "s3cret"); err != nil {
+	if err := m.SetLogin(it, "ana", "s3cret", false); err != nil {
 		t.Fatal(err)
 	}
 	v = waitDone(t, it, 20*time.Second)

@@ -153,6 +153,9 @@
       <div class="seg-ctl" id="setProxy"><button data-p="system">Use Windows setting</button><button data-p="none">No proxy</button><button data-p="manual">Manual</button></div></div>
     <div class="field" id="proxyField"><input class="in" id="setProxyURL" placeholder="http://127.0.0.1:8080  or  socks5://127.0.0.1:1080" spellcheck="false">
       <div class="hint">Applies to new connections immediately.</div></div>
+    <div class="field"><label>Saved site logins</label>
+      <div class="prefs" id="setLogins" style="margin-top:6px"></div>
+      <div class="hint" id="setLoginsHint">When a server asks for a username and password, choose "Remember for this site" and Tornado signs in by itself next time.</div></div>
   </div>
   </div>
   <div class="hint" id="setVer" style="text-align:center;margin-top:14px"></div>
@@ -203,7 +206,8 @@
   <p class="lead" id="loginHost"></p>
   <div class="field"><label>Username</label><input class="in" id="loginUser" autocomplete="username" spellcheck="false"></div>
   <div class="field"><label>Password</label><input class="in" id="loginPass" type="password" autocomplete="current-password"></div>
-  <div class="hint">Saved encrypted with your Windows account, and deleted when the download finishes.</div>
+  <div class="prefs"><div class="pref"><div class="t"><div>Remember for this site</div><small id="loginSiteNote">Used by itself next time this server asks.</small></div><div class="switch on" id="loginRemember"></div></div></div>
+  <div class="hint" id="loginHint">Saved encrypted with your Windows account. Manage saved logins in Settings → Network.</div>
   <div class="sheet-foot"><button class="btn" data-close>Cancel</button><button class="btn blue" id="loginGo">Sign In</button></div>
 </div></div>
 
@@ -525,7 +529,19 @@ function openSettings(tab){
   $("#setProxyURL").value = s.proxy_url||""; syncProxy();
   $("#setEngine").textContent = S.videoAvailable ? ("yt-dlp" + (S.ffmpeg? " · FFmpeg":"") + " — ready") : "Not installed";
   $("#setVer").textContent = "Tornado " + S.version; $("#setVer2").textContent = S.version;
+  loadLogins();
   setTab(tab||"general"); openSheet("#vSet");
+}
+async function loadLogins(){
+  const box = $("#setLogins"); const r = await api("/api/logins"); const list = (r && r.logins) || [];
+  box.replaceChildren(); box.style.display = list.length ? "" : "none";
+  for (const l of list) {
+    const row = el("div","pref"), t = el("div","t"), h = el("div"), u = el("small"), b = el("button","btn");
+    h.textContent = l.host; u.textContent = l.user; t.append(h,u);
+    b.textContent = "Forget"; b.style.padding = "0 12px";
+    b.onclick = async () => { await act("forgetLogin",{host:l.host}); loadLogins(); };
+    row.append(t,b); box.append(row);
+  }
 }
 function setTab(t){ $$("#setTabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t)); $$("#vSet .tabpane").forEach(p=>p.classList.toggle("on",p.dataset.t===t)); }
 $("#setTabs").onclick = e => { const b=e.target.closest("button"); if(b) setTab(b.dataset.t); };
@@ -629,9 +645,10 @@ $("#refCatch").onclick = async () => { const r = await act("refresh",{id:refId})
 /* login */
 let loginId = null;
 function openLogin(id){ const d=byId(id); if(!d) return; loginId=id; $("#loginHost").textContent = `${hostOf(d.url)} asks for a username and password for ${d.name}.`;
-  $("#loginUser").value=""; $("#loginPass").value=""; openSheet("#vLogin"); setTimeout(()=>$("#loginUser").focus(),60); }
-$("#loginGo").onclick = async () => { const r = await act("login",{id:loginId,user:$("#loginUser").value.trim(),pass:$("#loginPass").value});
-  $("#loginPass").value=""; if(r.ok) closeSheet($("#vLogin")); };
+  $("#loginUser").value=""; $("#loginPass").value=""; $("#loginRemember").classList.add("on"); openSheet("#vLogin"); setTimeout(()=>$("#loginUser").focus(),60); }
+$("#loginRemember").onclick = e => e.currentTarget.classList.toggle("on");
+$("#loginGo").onclick = async () => { const r = await act("login",{id:loginId,user:$("#loginUser").value.trim(),pass:$("#loginPass").value,remember:$("#loginRemember").classList.contains("on")});
+  $("#loginPass").value=""; if(r.ok){ closeSheet($("#vLogin")); const t=document.querySelector(`.toast[data-key="${CSS.escape("login:"+loginId)}"]`); if(t) t.remove(); } };
 $("#loginPass").addEventListener("keydown", e => { if(e.key==="Enter") $("#loginGo").click(); });
 
 /* remove */
