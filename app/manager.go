@@ -168,6 +168,7 @@ type Manager struct {
 	clipSuggest map[string]any
 	pendingGrab []map[string]string
 	grabPage    string
+	grabTitle   string            // a playlist's name
 	annMu       sync.Mutex        // guards seenDone and seenErr
 	seenDone    map[string]bool   // "completed" already announced
 	seenErr     map[string]bool   // error/login already announced

@@ -29,6 +29,10 @@ printf '%s\n' "$@" > "$D/args.txt"
 echo run >> "$D/runs.txt"
 out=""; cookies=""
 all="$*"
+case "$all" in *--flat-playlist*)
+  if [ -f "$D/playlist.json" ]; then cat "$D/playlist.json"; else echo '{"_type":"video","id":"abc","title":"One"}'; fi
+  exit 0 ;;
+esac
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift ;;

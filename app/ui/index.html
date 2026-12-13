@@ -182,8 +182,8 @@
 <!-- grab sheet -->
 <div class="veil" id="vGrab"><div class="sheet wide">
   <h2>Grab Links</h2>
-  <p class="lead" id="grabLead">Find every downloadable file on a web page.</p>
-  <div class="inline-input"><input class="in" id="grabURL" placeholder="https://example.com/files" spellcheck="false"><button class="btn blue" id="grabGo" style="padding:0 16px">Find Files</button></div>
+  <p class="lead" id="grabLead">Find every downloadable file on a web page, or every video in a playlist.</p>
+  <div class="inline-input"><input class="in" id="grabURL" placeholder="A web page, or a YouTube playlist or channel" spellcheck="false"><button class="btn blue" id="grabGo" style="padding:0 16px">Find Files</button></div>
   <div class="chips" id="grabChips"></div>
   <div class="grab-list" id="grabList" style="display:none"></div>
   <div class="hint" id="grabHint"></div>
@@ -456,6 +456,8 @@ function handleEvents(st){
     else if(e.type==="duplicate") toast({icon:"Video",color:"var(--accent)",title:"Already downloading",sub:e.text});
     else if(e.type==="duplicateDone") toast({icon:"Video",color:"var(--green)",title:"Already downloaded",sub:e.text,goLabel:"Show",go:()=>act("reveal",{id:e.id})});
     else if(e.type==="refreshed") toast({icon:"refresh",color:"var(--green)",title:"Link refreshed — continuing",sub:e.text});
+    else if(e.type==="playlist") toast({icon:"Video",color:"var(--accent)",title:e.text,key:"playlist"});
+    else if(e.type==="playlistError" && ($$('.toast[data-key="playlist"]').forEach(n=>n.remove()), true)) toast({icon:"err",color:"var(--red)",title:"Couldn't read the playlist",sub:e.text,sticky:true});
     else if(e.type==="sched") toast({icon:"calendar",color:"var(--accent)",title:e.text});
     else if(e.type==="after") toast({icon:"moon",color:"var(--accent)",title:{exit:"Quitting Tornado…",sleep:"Going to sleep…",shutdown:"Shutting down in 1 minute…"}[e.text]||e.text});
   }
@@ -468,7 +470,7 @@ function handleEvents(st){
       goLabel:"Download",go:()=>act("add",{urls:c.url,video:c.video,showWindow:true}).then(()=>act("dismissClipboard"))});
     if(t) t._onclose = () => act("dismissClipboard");
   }
-  if(st.grab && st.grab.length && grabShown!==st.grab){ grabShown = st.grab; openGrab(st.grab, st.grabPage); act("dismissGrab"); }
+  if(st.grab && st.grab.length && grabShown!==st.grab){ grabShown = st.grab; openGrab(st.grab, st.grabPage, st.grabTitle); act("dismissGrab"); }
 }
 
 async function poll(){
@@ -614,11 +616,18 @@ $("#schAfter").onchange = e => saveSet({scheduler_after:e.target.value});
 
 /* grabber */
 let grabItems = [], grabSel = new Set(), grabCat = "All";
-function openGrab(list, page){
+function openGrab(list, page, title){
+  $$('.toast[data-key="playlist"]').forEach(n=>n.remove());
   grabItems = list||[]; grabSel = new Set(grabItems.map(x=>x.url)); grabCat="All";
   $("#grabURL").value = page||""; $("#grabHint").textContent="";
-  $("#grabLead").textContent = list? `Found ${grabItems.length} files on ${hostOf(page)||"the page"}.` : "Find every downloadable file on a web page.";
+  grabLeadFor(page, title);
   renderGrab(); openSheet("#vGrab"); if(!list) setTimeout(()=>$("#grabURL").focus(),60);
+}
+function grabLeadFor(page, title){
+  const vids = grabItems.length && grabItems.every(x=>x.video);
+  $("#grabLead").textContent = !grabItems.length ? "Find every downloadable file on a web page, or every video in a playlist." :
+    vids ? `${grabItems.length} videos in ${title? "“"+title+"”" : "this playlist"}. Pick the ones to download.` :
+    `Found ${grabItems.length} files on ${hostOf(page)||"the page"}.`;
 }
 function renderGrab(){
   const cats = ["All", ...new Set(grabItems.map(x=>x.category))];
@@ -627,7 +636,7 @@ function renderGrab(){
   grabItems.filter(x=>grabCat==="All"||x.category===grabCat).forEach(x=>{
     const r = el("div","grab-row"); const c=el("div","chk"+(grabSel.has(x.url)?" on":""),I.check);
     c.onclick=()=>{ grabSel.has(x.url)?grabSel.delete(x.url):grabSel.add(x.url); c.classList.toggle("on"); countGrab(); };
-    const n=el("span","nm"); n.textContent=x.name||x.url; n.title=x.url; const e=el("span","ex"); e.textContent=(x.ext||"").toUpperCase();
+    const n=el("span","nm"); n.textContent=x.name||x.url; n.title=x.url; const e=el("span","ex"); e.textContent=x.video? (x.duration||"VIDEO") : (x.ext||"").toUpperCase();
     r.append(c,n,e); L.append(r);
   });
   countGrab();
@@ -639,12 +648,18 @@ $("#grabGo").onclick = async () => {
   if(!r.ok){ $("#grabHint").textContent=r.error; $("#grabHint").style.color="var(--red)"; return; }
   grabItems = r.links||[]; grabSel = new Set(grabItems.map(x=>x.url)); grabCat="All";
   $("#grabHint").textContent = grabItems.length? "" : "No downloadable files found on that page.";
+  grabLeadFor($("#grabURL").value.trim(), r.title);
   renderGrab();
 };
 $("#grabURL").addEventListener("keydown", e => { if(e.key==="Enter") $("#grabGo").click(); });
 $("#grabAll").onclick = () => { const vis = grabItems.filter(x=>grabCat==="All"||x.category===grabCat); const all = vis.every(x=>grabSel.has(x.url));
   vis.forEach(x=> all? grabSel.delete(x.url) : grabSel.add(x.url)); renderGrab(); };
-$("#grabDl").onclick = async () => { await act("add",{list:[...grabSel]}); closeSheet($("#vGrab")); toast({icon:"all",color:"var(--accent)",title:`Added ${grabSel.size} downloads`}); };
+$("#grabDl").onclick = async () => {
+  const vids = grabItems.filter(x=>x.video && grabSel.has(x.url)).map(x=>x.url);
+  const files = [...grabSel].filter(u=>!vids.includes(u));
+  if(files.length) await act("add",{list:files});
+  if(vids.length) await act("add",{list:vids, video:true});
+  closeSheet($("#vGrab")); toast({icon:vids.length?"Video":"all",color:"var(--accent)",title:`Added ${grabSel.size} ${vids.length&&!files.length?"videos":"downloads"}`}); };
 
 /* refresh link */
 let refId = null;
@@ -708,7 +723,7 @@ document.addEventListener("dragover", e => e.preventDefault());
 document.addEventListener("drop", e => { e.preventDefault(); dragN=0; $("#drop").classList.remove("show");
   const t = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain"); if(t) openAdd(t.trim()); });
 
-window.tornadoView = v => { if(v==="add") openAdd(); else if(v==="grab" && S && S.grab) openGrab(S.grab,S.grabPage); else if(v==="settings") openSettings(); };
+window.tornadoView = v => { if(v==="add") openAdd(); else if(v==="grab" && S && S.grab) openGrab(S.grab,S.grabPage,S.grabTitle); else if(v==="settings") openSettings(); };
 poll();
 </script>
 </body>
