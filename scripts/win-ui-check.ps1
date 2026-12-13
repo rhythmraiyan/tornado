@@ -43,7 +43,9 @@ Shot "0-installer" 6
 Stop-Process $p -Force -ErrorAction SilentlyContinue
 
 # 2. a real install (the same path auto-update uses), which starts Tornado
-Start-Process $setup.FullName -ArgumentList "--silent" -Wait
+# (not -Wait: PowerShell would also wait for the Tornado it starts, which keeps running)
+$si = Start-Process $setup.FullName -ArgumentList "--silent" -PassThru
+$si.WaitForExit(120000) | Out-Null
 $ok = $false
 for ($i = 0; $i -lt 30; $i++) {
   try { Invoke-WebRequest -UseBasicParsing -Headers $Ext "$Api/ping" | Out-Null; $ok = $true; break } catch { Start-Sleep 1 }
