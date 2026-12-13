@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -133,7 +134,7 @@ func CheckForUpdate() (*UpdateInfo, error) {
 	}
 	u := &UpdateInfo{Version: strings.TrimPrefix(rel.Tag, "v"), Notes: rel.Body, Page: rel.HTMLURL, State: "available"}
 	for _, a := range rel.Assets {
-		if strings.HasPrefix(a.Name, "Tornado-Setup") && strings.HasSuffix(strings.ToLower(a.Name), ".exe") {
+		if isUpdateAsset(a.Name, runtime.GOOS) {
 			u.URL = a.URL
 		}
 		if a.Name == "SHA256SUMS.txt" {
@@ -161,7 +162,26 @@ func currentUpdate() *UpdateInfo {
 
 // InstallUpdate downloads the new installer and runs it silently; the installer
 // closes this copy of Tornado, replaces the files and starts the new version.
+// isUpdateAsset tells this platform's installer apart in a release's files.
+func isUpdateAsset(name, goos string) bool {
+	low := strings.ToLower(name)
+	if goos == "darwin" {
+		return strings.HasPrefix(name, "Tornado-") && strings.HasSuffix(low, "-mac.dmg")
+	}
+	return strings.HasPrefix(name, "Tornado-Setup") && strings.HasSuffix(low, ".exe")
+}
+
 func InstallUpdate(sh Shell) {
+	if runtime.GOOS == "darwin" {
+		// a Mac app is replaced by dragging it from the disk image: open the download
+		updMu.Lock()
+		u := updAvailable
+		updMu.Unlock()
+		if u != nil {
+			sh.OpenURL(u.URL)
+		}
+		return
+	}
 	updMu.Lock()
 	u := updAvailable
 	if u == nil || u.State == "downloading" || u.State == "installing" {

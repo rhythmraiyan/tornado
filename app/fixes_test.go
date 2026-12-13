@@ -187,3 +187,21 @@ func TestMarkOfTheWebContent(t *testing.T) {
 		t.Fatal("query strings (often tokens) must not be written to disk")
 	}
 }
+
+func TestUpdateAssetPerPlatform(t *testing.T) {
+	cases := []struct {
+		name, goos string
+		want       bool
+	}{
+		{"Tornado-Setup-2.2.0.exe", "windows", true},
+		{"Tornado-2.2.0-mac.dmg", "windows", false},
+		{"Tornado-2.2.0-mac.dmg", "darwin", true},
+		{"Tornado-Setup-2.2.0.exe", "darwin", false},
+		{"tornado-extension-chrome-2.2.0.zip", "darwin", false},
+	}
+	for _, c := range cases {
+		if got := isUpdateAsset(c.name, c.goos); got != c.want {
+			t.Errorf("%s on %s: %v", c.name, c.goos, got)
+		}
+	}
+}

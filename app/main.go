@@ -47,13 +47,23 @@ func exeDir() string {
 	return filepath.Dir(p)
 }
 
-func binDir() string { return filepath.Join(exeDir(), "bin") }
+// resourceDir holds the bundled tools and extension: next to Tornado.exe on Windows,
+// in Contents/Resources inside a macOS app bundle.
+func resourceDir() string {
+	d := exeDir()
+	if r := filepath.Join(d, "..", "Resources"); runtime.GOOS == "darwin" && exists(filepath.Join(r, "bin")) {
+		return filepath.Clean(r)
+	}
+	return d
+}
+
+func binDir() string { return filepath.Join(resourceDir(), "bin") }
 
 func extensionDir(browser string) string {
 	if browser == "firefox" {
-		return filepath.Join(exeDir(), "extension", "firefox")
+		return filepath.Join(resourceDir(), "extension", "firefox")
 	}
-	return filepath.Join(exeDir(), "extension", "chrome-edge")
+	return filepath.Join(resourceDir(), "extension", "chrome-edge")
 }
 
 func dataDir() string {
@@ -61,6 +71,9 @@ func dataDir() string {
 	if base == "" {
 		h, _ := os.UserHomeDir()
 		base = filepath.Join(h, ".config")
+		if runtime.GOOS == "darwin" {
+			base = filepath.Join(h, "Library", "Application Support")
+		}
 	}
 	d := filepath.Join(base, AppName)
 	_ = os.MkdirAll(d, 0o755)

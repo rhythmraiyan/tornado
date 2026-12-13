@@ -89,3 +89,67 @@ jobs:
             dist/tornado-extension-*.zip
             dist/SHA256SUMS.txt
           generate_release_notes: true
+
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+
+      - name: Version
+        id: v
+        run: |
+          if [ "${{ github.ref_type }}" = "tag" ]; then v="${GITHUB_REF_NAME#v}"; else v="2.2.0-dev.${{ github.run_number }}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Vet
+        working-directory: app
+        run: |
+          go mod tidy
+          CGO_ENABLED=1 go vet ./...
+
+      - name: Engine tests (macOS, incl. Keychain secret storage)
+        working-directory: app
+        run: CGO_ENABLED=1 go test -count=1 ./...
+
+      - name: Build app and disk image
+        run: ./scripts/build-mac.sh "${{ steps.v.outputs.version }}"
+
+      - name: Smoke test (app starts, serves its UI, quits)
+        run: |
+          export TORNADO_NO_BROWSER=1
+          dist/Tornado.app/Contents/MacOS/Tornado --background > smoke.log 2>&1 &
+          pid=$!
+          ok=""
+          for i in $(seq 1 20); do
+            r="$(curl -fsS -H 'X-Tornado-Ext: 1' http://127.0.0.1:47321/ping || true)"
+            if printf '%s' "$r" | grep -q '"app":"Tornado"'; then ok=1; echo "$r"; break; fi
+            sleep 1
+          done
+          if [ -z "$ok" ]; then cat smoke.log; kill $pid || true; exit 1; fi
+          dist/Tornado.app/Contents/Resources/bin/yt-dlp --version
+          dist/Tornado.app/Contents/Resources/bin/ffmpeg -version | head -1
+          dist/Tornado.app/Contents/Resources/bin/deno --version | head -1
+          curl -fsS -X POST -H 'X-Tornado-Ext: 1' http://127.0.0.1:47321/quit
+          for i in $(seq 1 10); do kill -0 $pid 2>/dev/null || break; sleep 1; done
+          if kill -0 $pid 2>/dev/null; then cat smoke.log; kill -9 $pid; echo "app did not quit"; exit 1; fi
+          cat smoke.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tornado-mac-${{ steps.v.outputs.version }}
+          path: |
+            dist/Tornado-*-mac.dmg
+            dist/SHA256SUMS-mac.txt
+
+      - name: Attach files to the release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/Tornado-*-mac.dmg
+            dist/SHA256SUMS-mac.txt

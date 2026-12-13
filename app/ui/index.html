@@ -104,13 +104,13 @@
       <div class="pref"><div class="t"><div>Sort into category folders</div><small>Video, Music, Documents, Compressed, Programs, Images</small></div><div class="switch" data-key="categorize"></div></div>
     </div>
     <div class="prefs">
-      <div class="pref"><div class="t"><div>Start Tornado with Windows</div><small>Runs quietly in the system tray, ready to catch downloads.</small></div><div class="switch" data-key="start_with_windows"></div></div>
-      <div class="pref"><div class="t"><div>Keep running in the tray when closed</div><small>The close button hides the window instead of quitting.</small></div><div class="switch" data-key="close_to_tray"></div></div>
+      <div class="pref"><div class="t"><div data-mac="Start Tornado when you log in">Start Tornado with Windows</div><small data-mac="Runs quietly in the menu bar, ready to catch downloads.">Runs quietly in the system tray, ready to catch downloads.</small></div><div class="switch" data-key="start_with_windows"></div></div>
+      <div class="pref"><div class="t"><div data-mac="Keep running in the menu bar when closed">Keep running in the tray when closed</div><small>The close button hides the window instead of quitting.</small></div><div class="switch" data-key="close_to_tray"></div></div>
       <div class="pref"><div class="t"><div>Show a progress window for each download</div><small>A small window with speed, parts and controls.</small></div><div class="switch" data-key="show_progress"></div></div>
       <div class="pref"><div class="t"><div>Show “Download complete” window</div><small>With Open and Show in folder buttons.</small></div><div class="switch" data-key="show_complete"></div></div>
       <div class="pref"><div class="t"><div>Play sounds</div><small>When a download finishes or fails.</small></div><div class="switch" data-key="sounds"></div></div>
       <div class="pref"><div class="t"><div>Watch clipboard for links</div><small>Offers to download when you copy a file or video link.</small></div><div class="switch" data-key="clipboard_monitor"></div></div>
-      <div class="pref"><div class="t"><div>Scan finished downloads with Microsoft Defender</div><small>Blocks files that contain malware.</small></div><div class="switch" data-key="scan_downloads"></div></div>
+      <div class="pref" data-winonly><div class="t"><div>Scan finished downloads with Microsoft Defender</div><small>Blocks files that contain malware.</small></div><div class="switch" data-key="scan_downloads"></div></div>
     </div>
     <div class="prefs">
       <div class="pref"><div class="t"><div>Update automatically</div><small id="setUpd">Checks for new Tornado versions and keeps the video engine current.</small></div><div class="switch" data-key="auto_update"></div></div>
@@ -150,7 +150,7 @@
   </div>
   <div class="tabpane" data-t="network">
     <div class="field"><label>Proxy</label>
-      <div class="seg-ctl" id="setProxy"><button data-p="system">Use Windows setting</button><button data-p="none">No proxy</button><button data-p="manual">Manual</button></div></div>
+      <div class="seg-ctl" id="setProxy"><button data-p="system" data-mac="Use system setting">Use Windows setting</button><button data-p="none">No proxy</button><button data-p="manual">Manual</button></div></div>
     <div class="field" id="proxyField"><input class="in" id="setProxyURL" placeholder="http://127.0.0.1:8080  or  socks5://127.0.0.1:1080" spellcheck="false">
       <div class="hint">Applies to new connections immediately.</div></div>
     <div class="field"><label>Saved site logins</label>
@@ -175,7 +175,7 @@
     <div class="pref"><div class="t"><div>When scheduled downloads finish</div></div>
       <select class="mini" id="schAfter"><option value="nothing">Do nothing</option><option value="exit">Quit Tornado</option><option value="sleep">Sleep</option><option value="shutdown">Shut down</option></select></div>
   </div>
-  <div class="hint">Tornado must be running (it starts with Windows by default).</div>
+  <div class="hint" data-mac="Tornado must be running (it starts when you log in by default).">Tornado must be running (it starts with Windows by default).</div>
   <div class="sheet-foot"><button class="btn blue" data-close style="padding:0 22px">Done</button></div>
 </div></div>
 
@@ -207,7 +207,7 @@
   <div class="field"><label>Username</label><input class="in" id="loginUser" autocomplete="username" spellcheck="false"></div>
   <div class="field"><label>Password</label><input class="in" id="loginPass" type="password" autocomplete="current-password"></div>
   <div class="prefs"><div class="pref"><div class="t"><div>Remember for this site</div><small id="loginSiteNote">Used by itself next time this server asks.</small></div><div class="switch on" id="loginRemember"></div></div></div>
-  <div class="hint" id="loginHint">Saved encrypted with your Windows account. Manage saved logins in Settings → Network.</div>
+  <div class="hint" id="loginHint" data-mac="Saved encrypted with a key kept in your Mac’s Keychain. Manage saved logins in Settings → Network.">Saved encrypted with your Windows account. Manage saved logins in Settings → Network.</div>
   <div class="sheet-foot"><button class="btn" data-close>Cancel</button><button class="btn blue" id="loginGo">Sign In</button></div>
 </div></div>
 
@@ -309,8 +309,19 @@ function updateRow(r, d){
 }
 const byId = id => S && S.downloads.find(d => d.id===id);
 
+// Wording follows the computer Tornado runs on: the page is written for Windows,
+// and elements carry their Mac text in data-mac.
+let platformApplied=false;
+function applyPlatform(){
+  if(platformApplied || !S.platform) return;
+  platformApplied=true;
+  if(S.platform!=="darwin") return;
+  document.querySelectorAll("[data-mac]").forEach(el=>{ el.textContent=el.dataset.mac; });
+  document.querySelectorAll("[data-winonly]").forEach(el=>el.remove());
+}
 function render(){
   if(!S) return;
+  applyPlatform();
   const items = S.downloads.slice().reverse().filter(matches);
   const list = $("#list"), keep = new Set();
   items.forEach((d,i) => {
