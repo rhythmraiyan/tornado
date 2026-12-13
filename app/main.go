@@ -127,12 +127,16 @@ func main() {
 	} else if alreadyRunning() {
 		return // the running copy was asked to show itself
 	}
-	logFile, _ := os.OpenFile(filepath.Join(dataDir(), "tornado.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	// keep the previous session's log: problems often show up right after a restart
+	logPath := filepath.Join(dataDir(), "tornado.log")
+	_ = os.Rename(logPath, filepath.Join(dataDir(), "tornado-previous.log"))
+	logFile, _ := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
 	if logFile != nil {
 		os.Stderr = logFile
 		log.SetOutput(logFile)
 		_ = debug.SetCrashOutput(logFile, debug.CrashOptions{}) // Go panics/fatal errors land in tornado.log
 	}
+	logf("Tornado %s started (%s)", AppVersion, platformName())
 	sh := newShell()
 	m := NewManager(filepath.Join(dataDir(), "state.json"), sh)
 	theManager = m
