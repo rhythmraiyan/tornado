@@ -571,7 +571,7 @@ func (it *Item) runFile(ctx context.Context) error {
 	it.unlock()
 
 	if needProbe {
-		p, err := it.probeWithRetry(ctx, url)
+		p, err := it.probeWithRetry(ctx, it.resolveShareLink(ctx, url))
 		if err != nil {
 			return err
 		}
@@ -661,7 +661,7 @@ func (it *Item) refreshAddress(ctx context.Context, original string) error {
 	if final == "" || final == original {
 		return nil // no redirect: the address is the link itself
 	}
-	p, err := it.probe(ctx, original)
+	p, err := it.probe(ctx, it.resolveShareLink(ctx, original))
 	if err != nil {
 		logf("%s couldn't refresh the address (%v); trying the saved one", it.logTag(), err)
 		return nil
