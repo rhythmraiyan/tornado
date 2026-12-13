@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -585,12 +584,16 @@ func (m *Manager) TotalSpeed() float64 {
 }
 
 // SetLogin stores HTTP credentials (encrypted at rest) and retries the download.
-func (m *Manager) SetLogin(it *Item, user, pass string) error {
+// With remember, the login is also saved for the server, for its later downloads.
+func (m *Manager) SetLogin(it *Item, user, pass string, remember bool) error {
 	if user == "" {
 		return errors.New("Enter a username.")
 	}
 	// kept sealed (DPAPI) with the other secrets; sent as Basic or Digest as the server asks
-	tok := base64.StdEncoding.EncodeToString([]byte(user + ":" + pass))
+	tok := loginToken(user, pass)
+	if remember {
+		rememberLogin(it.loginHost(), tok)
+	}
 	it.lock()
 	if it.Headers == nil {
 		it.Headers = map[string]string{}

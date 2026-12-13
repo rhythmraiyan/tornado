@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -90,9 +91,52 @@ type Item struct {
 	awaitRefresh bool
 	phaseBase    int64            // video: bytes of finished earlier phases
 	relinked     bool             // already fetched a fresh address after this one expired
+	triedSaved   bool             // the saved site login has been tried
 	wwwAuth      string           // last login challenge from the server
 	digest       *digestChallenge // set once the server asked for Digest login
 	mgr          *Manager
+}
+
+// loginHost is the server that asks for the login: where the link finally led.
+func (it *Item) loginHost() string {
+	it.lock()
+	defer it.unlock()
+	return it.loginHostLocked()
+}
+
+func (it *Item) loginHostLocked() string {
+	raw := it.FinalURL
+	if raw == "" {
+		raw = it.URL
+	}
+	u, err := neturl.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
+}
+
+// useSavedLoginLocked puts the saved login for the server on the download, once: when
+// the server refuses it too, the user is asked (and may save a new one).
+func (it *Item) useSavedLoginLocked() bool {
+	if it.triedSaved {
+		return false
+	}
+	tok := savedLoginFor(it.loginHostLocked())
+	if tok == "" {
+		return false
+	}
+	if it.Headers == nil {
+		it.Headers = map[string]string{}
+	}
+	if it.Headers[loginHeader] == tok {
+		return false // that's the one just refused
+	}
+	it.triedSaved = true
+	delete(it.Headers, "Authorization")
+	it.Headers[loginHeader] = tok
+	it.digest = nil
+	return true
 }
 
 func (it *Item) lock()   { it.mu.Lock() }
@@ -208,6 +252,11 @@ func (it *Item) Start() {
 			if it.Status != "Completed" {
 				it.Status = "Paused"
 			}
+		case err != nil && isAuthError(err) && it.useSavedLoginLocked():
+			// a login saved for this server: try it before asking
+			logf("%s the server asked for a login; using the one saved for %s", it.logTagLocked(), it.loginHostLocked())
+			it.Status = "Queued"
+			it.Error = ""
 		case err != nil && isAuthError(err):
 			it.Status = "NeedsLogin"
 			it.Error = "This server needs a username and password."

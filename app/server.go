@@ -297,6 +297,8 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			}
 			st := currentSettings()
 			writeJSON(w, 200, map[string]any{"item": it.View(), "showComplete": st.ShowComplete})
+		case "logins":
+			writeJSON(w, 200, map[string]any{"logins": listLogins()})
 		case "browsers":
 			writeJSON(w, 200, map[string]any{"browsers": s.shell.DetectBrowsers()})
 		case "preview":
@@ -541,12 +543,15 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "closeConfirm":
 		s.shell.CloseProgress("c:" + str("id"))
 		ok()
+	case "forgetLogin":
+		forgetLogin(str("host"))
+		ok()
 	case "login":
 		if it == nil {
 			fail("Download not found")
 			return
 		}
-		if err := m.SetLogin(it, str("user"), str("pass")); err != nil {
+		if err := m.SetLogin(it, str("user"), str("pass"), boolean("remember")); err != nil {
 			fail(err.Error())
 			return
 		}
