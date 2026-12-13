@@ -63,7 +63,37 @@ func videoFormat(q string, ffmpeg, compatible bool) []string {
 	return args
 }
 
-var progRe = regexp.MustCompile(`^TORNADO\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|(.*)$`)
+// TORNADO|done|total|estimate|speed|file being written|title (the title may contain "|")
+var progRe = regexp.MustCompile(`^TORNADO\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|(.*)$`)
+
+// videoProgress adds up yt-dlp's progress over the files it writes one after another
+// (video, then audio). A new file is recognised by its name. yt-dlp's count may step
+// back a little while fetching several pieces at once; that is not a new file, and
+// taking it for one used to add the video's size again and again ("100 MB of 400 MB").
+type videoProgress struct {
+	file        string
+	base        int64 // bytes of the files finished before this one
+	done, total int64 // this file
+}
+
+func (p *videoProgress) update(file string, done, total int64) (all, size int64) {
+	if file != "" && p.file != "" && file != p.file {
+		p.base += max(p.done, p.total)
+		p.done, p.total = 0, 0
+	}
+	if file != "" {
+		p.file = file
+	}
+	p.done = max(p.done, done) // never backwards
+	if total > 0 {
+		p.total = total
+	}
+	size = 0
+	if p.total > 0 {
+		size = p.base + max(p.total, p.done)
+	}
+	return p.base + p.done, size
+}
 
 // videoError is a failed video download, with what kind of failure it was.
 type videoError struct {
@@ -143,8 +173,6 @@ func (it *Item) runVideoOnce(ctx context.Context) error {
 	}
 	target := it.URL
 	it.Status = "Connecting"
-	// yt-dlp reports progress from the start of each file again on resume: start counting afresh
-	it.phaseBase = 0
 	it.unlock()
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return err
@@ -158,7 +186,9 @@ func (it *Item) runVideoOnce(ctx context.Context) error {
 		"--retry-sleep", "http:exp=1:30", "--retry-sleep", "fragment:exp=1:30",
 		"-N", strconv.Itoa(max(1, conns)),
 		"-o", filepath.Join(folder, "%(title).150B [%(id)s].%(ext)s"),
-		"--progress-template", "download:TORNADO|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(info.title)s",
+		"--progress-template", "download:TORNADO|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.filename)s|%(info.title)s",
+		// --print makes yt-dlp quiet, so its "[Merger]" lines never came: ask for these instead
+		"--progress-template", "postprocess:TORNADOPP|%(progress.postprocessor)s|%(progress.status)s",
 		"--print", "after_move:TORNADOFILE|%(filepath)s",
 	}
 	if ffmpeg != "" {
@@ -243,7 +273,7 @@ func (it *Item) runVideoOnce(ctx context.Context) error {
 			}
 		}
 	}()
-	var lastDone int64
+	var prog videoProgress
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 64*1024), 1<<20)
 	for sc.Scan() {
@@ -255,19 +285,16 @@ func (it *Item) runVideoOnce(ctx context.Context) error {
 				total = atoi64(m[3])
 			}
 			sp, _ := strconv.ParseFloat(m[4], 64)
+			all, size := prog.update(strings.TrimSpace(m[5]), done, total)
 			it.lock()
-			if done < lastDone && lastDone > 0 { // next phase (e.g. audio after video)
-				it.phaseBase += lastDone
-			}
-			lastDone = done
 			it.Status = "Downloading"
-			it.DoneBytes = it.phaseBase + done
-			if total > 0 {
-				it.Size = it.phaseBase + total
+			it.DoneBytes = all
+			if size > 0 {
+				it.Size = size
 			}
 			it.speed = sp
 			it.activeConns = max(1, conns)
-			if t := strings.TrimSpace(m[5]); t != "" && t != "NA" && it.Filename == "" {
+			if t := strings.TrimSpace(m[6]); t != "" && t != "NA" && it.Filename == "" {
 				it.Filename = SafeFilename(t)
 			}
 			it.unlock()
@@ -277,7 +304,7 @@ func (it *Item) runVideoOnce(ctx context.Context) error {
 			it.Path = p
 			it.Filename = filepath.Base(p)
 			it.unlock()
-		} else if strings.HasPrefix(line, "[Merger]") || strings.HasPrefix(line, "[ExtractAudio]") || strings.HasPrefix(line, "[VideoConvertor]") || strings.HasPrefix(line, "[FixupM3u8]") {
+		} else if strings.HasPrefix(line, "TORNADOPP|") || strings.HasPrefix(line, "[Merger]") || strings.HasPrefix(line, "[ExtractAudio]") || strings.HasPrefix(line, "[VideoConvertor]") || strings.HasPrefix(line, "[FixupM3u8]") {
 			it.lock()
 			it.Status = "Finishing"
 			it.speed = 0
