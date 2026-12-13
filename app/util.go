@@ -274,6 +274,9 @@ func FriendlyError(err error) string {
 	if errors.As(err, &nr) {
 		return nr.msg
 	}
+	if errors.Is(err, errFileChanged) || errors.Is(err, errSizeChanged) {
+		return "The file on the server changed since this download started, so the parts don't belong together. Use Restart to download the new version."
+	}
 	t := strings.ToLower(err.Error())
 	switch {
 	case strings.Contains(t, "file too large") || strings.Contains(t, "file size limit"):
