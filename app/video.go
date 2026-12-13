@@ -422,6 +422,9 @@ func friendlyVideoError(line string) string {
 		return "The video site changed and the video engine couldn't read it. Tornado tried updating it; try again later."
 	case strings.Contains(low, "private video") || strings.Contains(low, "members-only") || ageRe.MatchString(low):
 		return "This video needs a signed-in account (" + firstSentence(msg) + "). Use the browser button while signed in."
+	case strings.Contains(low, "logged-in") || strings.Contains(low, "login required") ||
+		strings.Contains(low, "requires authentication") || strings.Contains(low, "use --cookies"):
+		return "This site wants you signed in for this video. Use the browser button while signed in to the site, or set Settings → Video → Use my browser's login."
 	case strings.Contains(low, "could not copy") && strings.Contains(low, "cookie"):
 		return "Couldn't read your browser's login: close that browser completely, or pick Firefox in Settings → Video."
 	case strings.Contains(low, "unsupported url"):

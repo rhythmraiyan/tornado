@@ -224,3 +224,10 @@ func TestPickerStartsAtNearestExistingFolder(t *testing.T) {
 		t.Fatal("empty path")
 	}
 }
+
+func TestSignInVideoErrorIsReadable(t *testing.T) {
+	m := friendlyVideoError("ERROR: [vimeo] 76979871: The web client only works when logged-in. Use --cookies, --cookies-from-browser, --username and --password, --netrc-cmd, or --netrc (vimeo) to provide account credentials.")
+	if !strings.Contains(m, "signed in") || strings.Contains(m, "--cookies") {
+		t.Fatal(m)
+	}
+}

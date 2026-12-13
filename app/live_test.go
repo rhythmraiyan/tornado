@@ -73,5 +73,8 @@ func TestLiveYouTubeWithSubtitles(t *testing.T) {
 	liveDownload(t, "https://www.youtube.com/watch?v=jNQXAC9IVRw", "en")
 }
 
-// a Vimeo video with subtitles, used by yt-dlp's own tests
-func TestLiveVimeoWithSubtitles(t *testing.T) { liveDownload(t, "https://vimeo.com/76979871", "en") }
+// a public-domain film on archive.org (no bot checks for data centres), subtitles asked
+// for but not available: the video must still complete
+func TestLiveArchiveOrgVideo(t *testing.T) {
+	liveDownload(t, "https://archive.org/details/Cops1922", "en")
+}
