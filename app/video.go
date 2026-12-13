@@ -83,6 +83,8 @@ func (it *Item) runVideo(ctx context.Context) error {
 	}
 	target := it.URL
 	it.Status = "Connecting"
+	// yt-dlp reports progress from the start of each file again on resume: start counting afresh
+	it.phaseBase = 0
 	it.unlock()
 	if err := os.MkdirAll(folder, 0o755); err != nil {
 		return err
@@ -140,7 +142,10 @@ func (it *Item) runVideo(ctx context.Context) error {
 	if err := cmd.Start(); err != nil {
 		return err
 	}
+	logf("%s yt-dlp: %s quality=%s ffmpeg=%v cookies=%v", it.logTag(), safeURL(target), q, ffmpeg != "",
+		cookieFile != "" || settings.CookiesFromBrowser != "")
 	var lastErr string
+	var tail []string // last lines yt-dlp printed on stderr, for the log when it fails
 	errDone := make(chan struct{})
 	go func() {
 		defer close(errDone)
@@ -150,6 +155,12 @@ func (it *Item) runVideo(ctx context.Context) error {
 			line := strings.TrimSpace(sc.Text())
 			if strings.HasPrefix(line, "ERROR:") {
 				lastErr = line
+			}
+			if line != "" {
+				tail = append(tail, trunc(line, 400))
+				if len(tail) > 25 {
+					tail = tail[1:]
+				}
 			}
 		}
 	}()
@@ -200,6 +211,7 @@ func (it *Item) runVideo(ctx context.Context) error {
 		return nil
 	}
 	if err != nil {
+		logf("%s yt-dlp failed (%v); its last messages:\n    %s", it.logTag(), err, strings.Join(tail, "\n    "))
 		it.lock()
 		it.Error = friendlyVideoError(lastErr)
 		it.unlock()

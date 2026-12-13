@@ -89,6 +89,7 @@ type Item struct {
 	stopped      bool
 	awaitRefresh bool
 	phaseBase    int64            // video: bytes of finished earlier phases
+	relinked     bool             // already fetched a fresh address after this one expired
 	wwwAuth      string           // last login challenge from the server
 	digest       *digestChallenge // set once the server asked for Digest login
 	mgr          *Manager
@@ -161,6 +162,8 @@ func (it *Item) Start() {
 	it.Status = "Connecting"
 	it.retryAt = time.Time{}
 	it.startBytes = it.downloadedLocked()
+	logf("%s start %s: %s size=%d done=%d resumable=%v parts=%d conns=%d", it.logTagLocked(), it.Kind, safeURL(it.URL),
+		it.Size, it.startBytes, it.Resumable, len(it.Segments), it.Connections)
 	done := it.done
 	it.unlock()
 	go func() {
@@ -194,6 +197,14 @@ func (it *Item) Start() {
 		defer it.unlock()
 		switch {
 		case it.stopped:
+			logf("%s paused at %d of %d bytes", it.logTagLocked(), it.downloadedLocked(), it.Size)
+		case err != nil:
+			logf("%s stopped with error: %v (done %d of %d, resumable=%v)", it.logTagLocked(), err, it.downloadedLocked(), it.Size, it.Resumable)
+		default:
+			logf("%s finished: %d bytes", it.logTagLocked(), it.downloadedLocked())
+		}
+		switch {
+		case it.stopped:
 			if it.Status != "Completed" {
 				it.Status = "Paused"
 			}
@@ -207,6 +218,16 @@ func (it *Item) Start() {
 			}
 			if it.downloadedLocked() > it.startBytes {
 				it.autoRetries = 0 // it was making progress: give it a fresh budget
+				it.relinked = false
+			}
+			// a signed address that expired mid-download: get a fresh one from the original
+			// link and carry on (once per expiry; a second 403 in a row is a real refusal)
+			var he *HTTPStatusError
+			if errors.As(err, &he) && (he.Code == 403 || he.Code == 410) && it.Resumable &&
+				it.FinalURL != "" && it.FinalURL != it.URL && !it.relinked {
+				it.relinked = true
+				it.retryAt = time.Now().Add(time.Second)
+				logf("%s the download address expired; fetching a fresh one from the original link", it.logTagLocked())
 			}
 			// Network trouble is usually temporary (Wi-Fi drop, VPN switch, server hiccup).
 			// IDM gives up and waits for you; Tornado keeps the download and tries again by itself.
@@ -387,6 +408,11 @@ func (it *Item) probe(ctx context.Context, url string) (*probeResult, error) {
 	}
 	defer resp.Body.Close()
 	r := &probeResult{finalURL: resp.Request.URL.String(), size: -1, ctype: resp.Header.Get("Content-Type")}
+	defer func() {
+		logf("%s probe: HTTP %d, %s, length=%d, Accept-Ranges=%q, Content-Range=%q → size=%d resumable=%v",
+			it.logTag(), resp.StatusCode, trunc(r.ctype, 60), resp.ContentLength, resp.Header.Get("Accept-Ranges"),
+			resp.Header.Get("Content-Range"), r.size, r.resumable)
+	}()
 	if resp.StatusCode == 206 {
 		if m := contentRangeTotal.FindStringSubmatch(resp.Header.Get("Content-Range")); m != nil {
 			r.size, _ = strconv.ParseInt(m[1], 10, 64)
@@ -447,6 +473,11 @@ func (it *Item) runFile(ctx context.Context) error {
 		}
 		it.unlock()
 	}
+	if !needProbe {
+		if err := it.refreshAddress(ctx, url); err != nil {
+			return err
+		}
+	}
 	it.lock()
 	_ = os.MkdirAll(filepath.Dir(it.Path), 0o755)
 	part := it.Path + PartExt
@@ -493,6 +524,33 @@ func (it *Item) runFile(ctx context.Context) error {
 	if err := os.Rename(part, final); err != nil {
 		return err
 	}
+	return nil
+}
+
+// refreshAddress gets a fresh download address before resuming. Many links (Google Drive,
+// file hosts, CDNs) redirect to a signed address that expires within minutes or hours;
+// resuming with that saved address failed with 403 even though the original link still
+// worked. The original link is asked again and its new address used, provided it still
+// leads to the same file (same size). If it can't be reached, the saved address is kept.
+func (it *Item) refreshAddress(ctx context.Context, original string) error {
+	it.lock()
+	final, size := it.FinalURL, it.Size
+	it.unlock()
+	if final == "" || final == original {
+		return nil // no redirect: the address is the link itself
+	}
+	p, err := it.probe(ctx, original)
+	if err != nil {
+		logf("%s couldn't refresh the address (%v); trying the saved one", it.logTag(), err)
+		return nil
+	}
+	if size > 0 && p.size > 0 && p.size != size {
+		logf("%s the link now leads to a different file (%d bytes, was %d)", it.logTag(), p.size, size)
+		return errSizeChanged
+	}
+	it.lock()
+	it.FinalURL = p.finalURL
+	it.unlock()
 	return nil
 }
 
@@ -691,6 +749,7 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != 206 {
+				logf("%s part %d-%d: server answered HTTP %d instead of 206 to a range request", it.logTag(), start, end, resp.StatusCode)
 				return errors.New("server ignored range request")
 			}
 			watchdog := time.AfterFunc(idleLimit, rcancel)
@@ -740,6 +799,7 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 		}
 		var he *HTTPStatusError
 		if errors.As(err, &he) && (he.Code == 403 || he.Code == 404 || he.Code == 410 || he.Code == 401) {
+			logf("%s part %d-%d: %v, giving up on this part", it.logTag(), start, end, err)
 			return err
 		}
 		if ctx.Err() != nil {
@@ -753,6 +813,9 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 			continue // we cut a slow connection on purpose: open a fresh one right away
 		}
 		retries++
+		if retries <= 3 || retries%10 == 0 || retries > maxRetries {
+			logf("%s part %d-%d: %v (attempt %d)", it.logTag(), start, end, err, retries)
+		}
 		if retries > maxRetries {
 			return err
 		}
