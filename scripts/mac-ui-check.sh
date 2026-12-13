@@ -18,25 +18,7 @@ shot() { # name
 }
 
 # a slow local file server, so downloads stay running while we look
-python3 - <<'PY' &
-import http.server, time
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        n = 200 * 1024 * 1024
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Content-Length", str(n))
-        self.end_headers()
-        chunk = b"\0" * 65536
-        try:
-            for _ in range(n // len(chunk)):
-                self.wfile.write(chunk); time.sleep(0.03)
-        except Exception:
-            pass
-    do_HEAD = lambda self: (self.send_response(200), self.send_header("Content-Length", str(200*1024*1024)), self.end_headers())
-    def log_message(self, *a): pass
-http.server.ThreadingHTTPServer(("127.0.0.1", 8765), H).serve_forever()
-PY
+python3 "$ROOT/scripts/ui-check-server.py" &
 SRV=$!
 
 export TORNADO_NO_BROWSER=1
@@ -51,8 +33,11 @@ curl -fsS "${H[@]}" -X POST -d '{"urls":["http://127.0.0.1:8765/Movie.mkv"]}' $A
 shot 3-download-running 6
 curl -fsS "${H[@]}" -X POST -d '{"links":["http://127.0.0.1:8765/a.zip","http://127.0.0.1:8765/b.pdf","http://127.0.0.1:8765/c.mp3"],"pageUrl":"http://127.0.0.1:8765/"}' $API/grab; echo
 shot 4-grab-links 3
-osascript -e 'tell application "System Events" to keystroke "," using command down' 2>&1 || echo "no keystrokes (accessibility)"
+TOKEN="$(curl -fsS $API/ | sed -n 's/.*const TOKEN = "\([^"]*\)".*/\1/p')"
+curl -fsS -H "X-Tornado-Token: $TOKEN" -H 'Content-Type: application/json' -X POST -d '{"view":"settings"}' $API/api/showMain; echo
 shot 5-settings 2
+curl -fsS "${H[@]}" -X POST -d '{"urls":["http://127.0.0.1:8765/small/Report.pdf"]}' $API/cli; echo
+shot 5b-download-complete 5
 osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to true' 2>&1 || echo "no dark mode switch"
 curl -fsS "${H[@]}" $API/show >/dev/null
 shot 6-dark-mode 3
