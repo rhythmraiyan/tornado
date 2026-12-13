@@ -23,6 +23,17 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 - 🐛 Fixed: a download resumed with fewer connections than it had parts could end with "download stopped before completion"
 - 🐛 Fixed: "Time left" never showed while downloading
 - 🐛 Fixed: Restart racing the background loop could crash the app; "max active downloads" could be exceeded
+- ✅ **Big files**: sparse pre-allocation (no multi-minute zero-fill on NTFS), free-space and FAT32 4 GB checks, resume detection for servers that answer the first request with 200
+- ✅ **Resume survives expired links**: a signed address (Google Drive, CDNs) is fetched afresh from the original link
+- ✅ **Integrity**: If-Range on every piece; a file replaced on the server is never stitched together with the old one
+- ✅ **Saved site logins** (IDM's Site Manager), sealed with DPAPI; Settings → Network
+- ✅ **Cloud share links**: Google Drive (including the large-file virus-scan page), Dropbox, MediaFire, GitHub
+- ✅ **Self-repairing videos**: an outdated yt-dlp is updated and the download retried; network failures retry by themselves; exact browser cookies for yt-dlp; Origin on HLS/DASH
+- ✅ **Duplicate videos**: sending the same video again points to the existing download
+- ✅ **Warning before pausing** a download the server can't resume
+- ✅ **Diagnostics**: `tornado.log` with per-download events, previous session kept
+- 🐛 Fixed: video progress could count the same bytes several times ("100 MB of 400 MB"), so videos looked like they downloaded again and again
+- 🐛 Fixed: any video error mentioning "page" was reported as needing a signed-in account
 
 ## Where Tornado loses today
 
@@ -41,7 +52,7 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 |---|---|---|
 | 7 | YouTube "confirm you're not a bot" on flagged IPs (VPNs, CGNAT ISPs) | Extension always sends the signed-in session for video sites; PO-token provider plugin; clear guidance in the error |
 | 8 | Some servers drop non-browser TLS handshakes | Optional browser-identical TLS fingerprint (uTLS, Chrome profile) as an automatic fallback |
-| 9 | Protocols: HTTP(S) only | FTP/FTPS, HTTP Basic/Digest/NTLM auth prompts, saved site logins (DPAPI) |
+| 9 | Protocols: HTTP(S) only | FTP/FTPS, NTLM (Basic/Digest and saved site logins are done) |
 | 10 | Connections are a fixed number | Adaptive: start at 4, add parts while throughput rises, back off on 429/503, per-host limits to avoid bans |
 | 11 | One queue, one global speed limit | Multiple named queues with their own schedules; per-download speed limits |
 | 12 | Duplicates silently renamed | Ask: overwrite / rename / resume existing / skip |
@@ -54,7 +65,7 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 |---|---|
 | **Multi-network bonding**: split parts across Wi-Fi + Ethernet + phone hotspot | Real speed gains IDM can't offer; ideal for slow broadband + mobile data |
 | **Mirrors**: same file from several URLs at once | Faster and survives a dead mirror |
-| **Cloud link resolvers**: Google Drive, Mega, MediaFire, Dropbox, OneDrive | Paste the share link, get the file |
+| **Cloud link resolvers**: Mega, OneDrive (Google Drive, Dropbox, MediaFire and GitHub are done) | Paste the share link, get the file |
 | **Torrent / magnet** support | IDM has none |
 | **Cross-platform** (macOS, Linux): engine is already portable Go, UI is web | IDM is Windows-only |
 | **Phone remote**: queue downloads on the PC from your phone (QR pairing) | Start the 10 GB file from bed |
