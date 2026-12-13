@@ -140,10 +140,23 @@ function siteExcluded(url, list) {
 }
 
 // ---------------------------------------------------------------- catch browser downloads
+// Pages that answered a submitted form (POST): "Export", "Download statement", report
+// generators. Asking for them again with a plain GET gives an error page or another file,
+// so their downloads stay in the browser.
+const posted = new Map();   // url -> time it expires from this list
+chrome.webRequest.onBeforeRequest.addListener((d) => {
+  if (d.method !== "POST") return;
+  const now = Date.now();
+  for (const [u, t] of posted) if (t < now) posted.delete(u);
+  posted.set(d.url, now + 120000);
+}, { urls: ["<all_urls>"], types: ["main_frame", "sub_frame"] });
+const wasPosted = (...urls) => urls.some(u => u && (posted.get(u) || 0) >= Date.now());
+
 chrome.downloads.onCreated.addListener(async (item) => {
   const url = item.finalUrl || item.url || "";
   if (!/^https?:\/\//i.test(url)) return;              // blob:, data:, file: stay in the browser
   if (takeFallback(url, item.url)) return;            // Alt+click, or handed back after an error
+  if (wasPosted(url, item.url)) return;               // the answer to a form: only the browser can repeat it
   if (item.byExtensionId && item.byExtensionId === chrome.runtime.id) return;
   const pr = await prefs();
   if (!pr.catchDownloads) return;
