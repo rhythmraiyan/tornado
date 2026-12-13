@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	mrand "math/rand"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -91,4 +94,60 @@ func TestSmallFileTakesOneRequest(t *testing.T) {
 		}
 		srv.Close()
 	}
+}
+
+// shakyWriter cuts the connection now and then, and sometimes just stops sending
+// without closing (the worst case: nothing tells the client it's dead).
+type shakyWriter struct {
+	http.ResponseWriter
+	r    *http.Request
+	rng  *mrand.Rand
+	sent int
+}
+
+func (w *shakyWriter) Write(b []byte) (int, error) {
+	n := 0
+	for len(b) > 0 {
+		c := min(len(b), 32<<10)
+		if w.sent > 64<<10 {
+			switch x := w.rng.Float64(); {
+			case x < 0.015:
+				panic(http.ErrAbortHandler) // connection reset
+			case x < 0.02:
+				<-w.r.Context().Done() // silent stall until the client gives up
+				panic(http.ErrAbortHandler)
+			}
+		}
+		k, err := w.ResponseWriter.Write(b[:c])
+		n += k
+		w.sent += k
+		if err != nil {
+			return n, err
+		}
+		b = b[c:]
+		time.Sleep(16 * time.Millisecond) // ~2 MB/s per connection
+	}
+	return n, nil
+}
+
+func TestBenchShakyNetwork(t *testing.T) {
+	if os.Getenv("TORNADO_BENCH") == "" {
+		t.Skip("set TORNADO_BENCH=1")
+	}
+	data := randData(30 << 20)
+	var seed atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(80 * time.Millisecond)
+		sw := &shakyWriter{ResponseWriter: w, r: r, rng: mrand.New(mrand.NewSource(seed.Add(1)))}
+		http.ServeContent(sw, r, "f.bin", time.Time{}, bytes.NewReader(data))
+	}))
+	defer srv.Close()
+	m, _ := newTestManager(t)
+	start := time.Now()
+	v := waitDone(t, m.Add(AddOptions{URL: srv.URL + "/f.bin", Connections: 8}), 5*time.Minute)
+	if v.Status != "Completed" {
+		t.Fatalf("%s %s", v.Status, v.Error)
+	}
+	checkFile(t, v, data)
+	fmt.Printf("BENCH shaky 30 MB: %d ms (8 clean connections at 2 MB/s: ~%d ms)\n", time.Since(start).Milliseconds(), 30*1000/16+250)
 }
