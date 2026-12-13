@@ -93,6 +93,7 @@ type Item struct {
 	awaitRefresh bool
 	relinked     bool             // already fetched a fresh address after this one expired
 	triedSaved   bool             // the saved site login has been tried
+	firstResp    *http.Response   // the probe's open answer, read by the first part
 	noIfRange    bool             // the server's validators proved unreliable: don't send If-Range
 	wwwAuth      string           // last login challenge from the server
 	digest       *digestChallenge // set once the server asked for Digest login
@@ -516,15 +517,34 @@ type probeResult struct {
 	ctype     string
 	etag      string
 	modified  string
+	body      *http.Response // the answer, still open (probeOpen only)
 }
 
 func (it *Item) probe(ctx context.Context, url string) (*probeResult, error) {
+	r, err := it.probeOpen(ctx, url)
+	if r != nil && r.body != nil {
+		r.body.Body.Close()
+		r.body = nil
+	}
+	return r, err
+}
+
+// probeOpen looks at a file and keeps the connection open: its answer is already the
+// file from byte 0, so the download carries on reading it instead of opening another
+// connection. That saves a connection set-up and a request (two round trips, more with
+// TLS), which is most of the wait before a download starts. The caller closes r.body.
+func (it *Item) probeOpen(ctx context.Context, url string) (*probeResult, error) {
 	ctx = context.WithValue(ctx, probing{}, true)
 	resp, err := it.request(ctx, url, 0, -1)
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	keep := false
+	defer func() {
+		if !keep {
+			resp.Body.Close()
+		}
+	}()
 	r := &probeResult{finalURL: resp.Request.URL.String(), size: -1, ctype: resp.Header.Get("Content-Type"),
 		etag: resp.Header.Get("ETag"), modified: resp.Header.Get("Last-Modified")}
 	defer func() {
@@ -546,7 +566,6 @@ func (it *Item) probe(ctx context.Context, url string) (*probeResult, error) {
 	// (RFC 9110 allows it; several CDNs and file hosts do). Before settling for one
 	// connection and no resume, ask for the last byte: a 206 means ranges work.
 	if !r.resumable && resp.StatusCode == 200 && r.size > 1 && !strings.EqualFold(resp.Header.Get("Accept-Ranges"), "none") {
-		resp.Body.Close()
 		if c, err := it.request(ctx, r.finalURL, r.size-1, r.size-1); err == nil {
 			if c.StatusCode == 206 {
 				if m := contentRangeTotal.FindStringSubmatch(c.Header.Get("Content-Range")); m != nil {
@@ -557,7 +576,33 @@ func (it *Item) probe(ctx context.Context, url string) (*probeResult, error) {
 			c.Body.Close()
 		}
 	}
+	if resp.StatusCode == 200 || strings.HasPrefix(strings.TrimSpace(resp.Header.Get("Content-Range")), "bytes 0-") {
+		keep = true
+		r.body = resp
+	}
 	return r, nil
+}
+
+// takeFirstResp hands the probe's open answer to the connection that starts at byte 0.
+func (it *Item) takeFirstResp(start int64) *http.Response {
+	it.lock()
+	defer it.unlock()
+	if start != 0 || it.firstResp == nil {
+		return nil
+	}
+	r := it.firstResp
+	it.firstResp = nil
+	return r
+}
+
+func (it *Item) dropFirstResp() {
+	it.lock()
+	r := it.firstResp
+	it.firstResp = nil
+	it.unlock()
+	if r != nil {
+		r.Body.Close()
+	}
 }
 
 // ------------------------------------------------------------------ file download
@@ -573,6 +618,10 @@ func (it *Item) runFile(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
+		it.lock()
+		it.firstResp = p.body
+		it.unlock()
+		defer it.dropFirstResp()
 		// a web page instead of a file usually means the link needs the browser
 		it.lock()
 		it.FinalURL, it.Size, it.Resumable = p.finalURL, p.size, p.resumable
@@ -870,12 +919,19 @@ func (it *Item) fetchSegment(ctx context.Context, url string, f *os.File, seg *S
 			seg.lastPos = seg.Pos
 			it.unlock()
 			defer func() { it.lock(); seg.cancel = nil; it.unlock() }()
-			resp, err := it.request(rctx, url, start, end)
-			if err != nil {
-				return err
+			resp := it.takeFirstResp(start)
+			if resp != nil {
+				// already open from the probe: stop reading it the way a fresh one is stopped
+				stop := context.AfterFunc(rctx, func() { resp.Body.Close() })
+				defer stop()
+			} else {
+				var err error
+				if resp, err = it.request(rctx, url, start, end); err != nil {
+					return err
+				}
 			}
 			defer resp.Body.Close()
-			if resp.StatusCode != 206 {
+			if resp.StatusCode != 206 && resp.StatusCode != 200 || resp.StatusCode == 200 && resp.Request.Header.Get("Range") != "bytes=0-" {
 				logf("%s part %d-%d: server answered HTTP %d instead of 206 to a range request", it.logTag(), start, end, resp.StatusCode)
 				return it.rangeRefused(resp)
 			}
@@ -986,10 +1042,19 @@ func (it *Item) runSingle(ctx context.Context, part string) error {
 		defer wg.Done()
 		rctx, rcancel := context.WithCancel(ctx)
 		defer rcancel()
-		resp, err := it.request(rctx, url, -1, -1)
-		if err != nil {
-			runErr = err
-			return
+		resp := it.takeFirstResp(0)
+		if resp != nil && resp.StatusCode == 200 {
+			stop := context.AfterFunc(rctx, func() { resp.Body.Close() })
+			defer stop()
+		} else {
+			if resp != nil {
+				resp.Body.Close() // a piece, not the whole file: ask for all of it
+			}
+			var err error
+			if resp, err = it.request(rctx, url, -1, -1); err != nil {
+				runErr = err
+				return
+			}
 		}
 		defer resp.Body.Close()
 		if err := checkRoom(filepath.Dir(part), max(size, resp.ContentLength)); err != nil {
@@ -1202,7 +1267,7 @@ func (it *Item) scanIfEnabled() error {
 func (it *Item) probeWithRetry(ctx context.Context, url string) (*probeResult, error) {
 	var last error
 	for attempt := 1; attempt <= 6; attempt++ {
-		p, err := it.probe(ctx, url)
+		p, err := it.probeOpen(ctx, url)
 		if err == nil {
 			return p, nil
 		}
