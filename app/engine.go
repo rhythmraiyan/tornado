@@ -231,7 +231,8 @@ func (it *Item) Start() {
 			}
 			// Network trouble is usually temporary (Wi-Fi drop, VPN switch, server hiccup).
 			// IDM gives up and waits for you; Tornado keeps the download and tries again by itself.
-			if isNetworkError(err) && it.Resumable && it.autoRetries < maxAutoRetries {
+			// (a video carries on where it stopped too: yt-dlp keeps its .part files)
+			if isNetworkError(err) && (it.Resumable || it.Kind == "video") && it.autoRetries < maxAutoRetries {
 				it.autoRetries++
 				it.retryAt = time.Now().Add(autoRetryDelay(it.autoRetries))
 			}
@@ -243,6 +244,7 @@ func (it *Item) Start() {
 			delete(it.Headers, "Cookie")
 			delete(it.Headers, "Authorization")
 			delete(it.Headers, loginHeader)
+			delete(it.Headers, cookieJarHeader)
 			it.digest = nil
 		}
 	}()
@@ -325,7 +327,7 @@ func (it *Item) requestOnce(ctx context.Context, url string, start, end int64) (
 	req.Header.Set("Accept-Encoding", "identity")
 	it.lock()
 	for k, v := range it.Headers {
-		if v != "" && k != loginHeader {
+		if v != "" && !isInternalHeader(k) {
 			req.Header.Set(k, v)
 		}
 	}
@@ -1123,6 +1125,10 @@ func autoRetryDelay(n int) time.Duration {
 func isNetworkError(err error) bool {
 	if err == nil {
 		return false
+	}
+	var ve *videoError
+	if errors.As(err, &ve) {
+		return ve.network
 	}
 	var he *HTTPStatusError
 	if errors.As(err, &he) {

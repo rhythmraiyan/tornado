@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -64,7 +65,66 @@ func videoFormat(q string, ffmpeg, compatible bool) []string {
 
 var progRe = regexp.MustCompile(`^TORNADO\|([^|]*)\|([^|]*)\|([^|]*)\|([^|]*)\|(.*)$`)
 
+// videoError is a failed video download, with what kind of failure it was.
+type videoError struct {
+	msg     string
+	network bool // the connection failed: worth trying again by itself later
+	engine  bool // the video engine couldn't read the site: usually fixed by updating it
+}
+
+func (e *videoError) Error() string { return e.msg }
+
+// runVideo downloads with yt-dlp. Video sites change their pages often, and an outdated
+// yt-dlp then fails with "Unable to extract …". When that happens Tornado updates yt-dlp
+// and tries once more, so the user never has to know what yt-dlp is.
 func (it *Item) runVideo(ctx context.Context) error {
+	err := it.runVideoOnce(ctx)
+	var ve *videoError
+	if err == nil || ctx.Err() != nil || !errors.As(err, &ve) || !ve.engine {
+		return err
+	}
+	it.lock()
+	it.Status = "Connecting"
+	it.note = "Updating the video engine…"
+	it.speed = 0
+	it.unlock()
+	ok := repairVideoEngine(ctx, it.logTag())
+	it.lock()
+	it.note = ""
+	if ok {
+		it.Error = ""
+	}
+	it.unlock()
+	if !ok {
+		return err
+	}
+	logf("%s retrying with the updated video engine", it.logTag())
+	return it.runVideoOnce(ctx)
+}
+
+var (
+	repairMu   sync.Mutex
+	lastRepair time.Time
+)
+
+// repairVideoEngine updates yt-dlp, at most once in 15 minutes however many videos ask.
+// It reports whether trying again is worthwhile.
+func repairVideoEngine(ctx context.Context, tag string) bool {
+	repairMu.Lock()
+	defer repairMu.Unlock()
+	if ctx.Err() != nil {
+		return false
+	}
+	if !lastRepair.IsZero() && time.Since(lastRepair) < 15*time.Minute {
+		return true // another download just updated it
+	}
+	lastRepair = time.Now()
+	out, err := updateVideoEngine(ctx)
+	logf("%s video engine update: %s (err=%v)", tag, out, err)
+	return err == nil
+}
+
+func (it *Item) runVideoOnce(ctx context.Context) error {
 	ytdlp := toolPath("yt-dlp")
 	if ytdlp == "" {
 		it.lock()
@@ -92,6 +152,10 @@ func (it *Item) runVideo(ctx context.Context) error {
 	settings := currentSettings()
 	args := []string{"--ignore-config", "--newline", "--no-colors", "--no-playlist", "--progress",
 		"--windows-filenames", "--no-mtime", "--continue",
+		// ride out flaky connections instead of failing (the defaults give up quickly on
+		// a stalled socket and retry without waiting)
+		"--socket-timeout", "30", "--extractor-retries", "3",
+		"--retry-sleep", "http:exp=1:30", "--retry-sleep", "fragment:exp=1:30",
 		"-N", strconv.Itoa(max(1, conns)),
 		"-o", filepath.Join(folder, "%(title).150B [%(id)s].%(ext)s"),
 		"--progress-template", "download:TORNADO|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(info.title)s",
@@ -106,6 +170,12 @@ func (it *Item) runVideo(ctx context.Context) error {
 	}
 	if ref := headers["Referer"]; ref != "" {
 		args = append(args, "--referer", ref)
+		// a web player fetches a stream with Origin set, and some CDNs insist on it
+		if IsStreamURL(target) {
+			if o := originOf(ref); o != "" && o != originOf(target) {
+				args = append(args, "--add-header", "Origin:"+o)
+			}
+		}
 	}
 	if p := proxyURLForTools(); p != "" {
 		args = append(args, "--proxy", p)
@@ -121,7 +191,16 @@ func (it *Item) runVideo(ctx context.Context) error {
 		args = append(args, "-r", fmt.Sprintf("%dK", lim))
 	}
 	var cookieFile string
-	if headers["Cookie"] == "" && settings.CookiesFromBrowser != "" {
+	if jar := headers[cookieJarHeader]; jar != "" {
+		cookieFile = writeCookieJar(jar)
+		if cookieFile != "" {
+			args = append(args, "--cookies", cookieFile)
+			defer os.Remove(cookieFile)
+		}
+	}
+	if cookieFile != "" {
+		// the browser's own cookies, exact domains and all
+	} else if headers["Cookie"] == "" && settings.CookiesFromBrowser != "" {
 		args = append(args, "--cookies-from-browser", settings.CookiesFromBrowser)
 	} else if c := headers["Cookie"]; c != "" {
 		cookieFile = writeCookieFile(target, c)
@@ -212,10 +291,20 @@ func (it *Item) runVideo(ctx context.Context) error {
 	}
 	if err != nil {
 		logf("%s yt-dlp failed (%v); its last messages:\n    %s", it.logTag(), err, strings.Join(tail, "\n    "))
+		if lastErr == "" && len(tail) > 0 {
+			lastErr = tail[len(tail)-1]
+		}
+		ve := &videoError{msg: friendlyVideoError(lastErr)}
+		switch classifyVideoFailure(lastErr) {
+		case "network":
+			ve.network = true
+		case "engine":
+			ve.engine = true
+		}
 		it.lock()
-		it.Error = friendlyVideoError(lastErr)
+		it.Error = ve.msg
 		it.unlock()
-		return errors.New(it.Error)
+		return ve
 	}
 	it.lock()
 	if it.Path != "" {
@@ -248,9 +337,11 @@ func friendlyVideoError(line string) string {
 		return "The video couldn't be downloaded."
 	case strings.Contains(low, "not a bot") || strings.Contains(low, "429") || strings.Contains(low, "too many requests"):
 		return "YouTube is blocking requests from your internet connection (bot check). Fixes: turn off your VPN, use the browser button while signed in, or set Settings → Video → Use my browser's login."
-	case strings.Contains(low, "unable to connect") || strings.Contains(low, "getaddrinfo") || strings.Contains(low, "timed out"):
-		return "Couldn't reach the video site. Check your internet connection."
-	case strings.Contains(low, "private video") || strings.Contains(low, "members-only") || strings.Contains(low, "age"):
+	case classifyVideoFailure(line) == "network":
+		return "Couldn't reach the video site. Check your internet connection. Tornado will try again by itself."
+	case classifyVideoFailure(line) == "engine":
+		return "The video site changed and the video engine couldn't read it. Tornado tried updating it; try again later."
+	case strings.Contains(low, "private video") || strings.Contains(low, "members-only") || ageRe.MatchString(low):
 		return "This video needs a signed-in account (" + firstSentence(msg) + "). Use the browser button while signed in."
 	case strings.Contains(low, "could not copy") && strings.Contains(low, "cookie"):
 		return "Couldn't read your browser's login: close that browser completely, or pick Firefox in Settings → Video."
@@ -269,6 +360,41 @@ func friendlyVideoError(line string) string {
 		msg = msg[:260]
 	}
 	return msg
+}
+
+var ageRe = regexp.MustCompile(`\bage[- ]restricted|confirm your age|\bage\b.{0,20}\b(verif|limit|gate)|inappropriate for some users`)
+
+// classifyVideoFailure sorts yt-dlp's error into "network" (the connection failed),
+// "engine" (yt-dlp couldn't understand the site: an update usually fixes it) or "".
+func classifyVideoFailure(line string) string {
+	low := strings.ToLower(line)
+	if low == "" {
+		return ""
+	}
+	for _, k := range []string{"unable to extract", "nsig extraction failed", "signature extraction failed",
+		"failed to extract any player response", "latest version", "unable to download video data: http error 403", "unable to decrypt", "unable to decode n-parameter",
+		"precondition check failed", "player response"} {
+		if strings.Contains(low, k) {
+			return "engine"
+		}
+	}
+	for _, k := range []string{"timed out", "getaddrinfo", "unable to connect", "connection reset", "connection aborted",
+		"connection refused", "temporary failure in name resolution", "name or service not known", "network is unreachable",
+		"remote end closed", "incomplete read", "incompleteread", "bytes read", "giving up after", "10054", "10060", "11001",
+		"failed to resolve", "ssl: unexpected_eof", "eof occurred in violation", "http error 5", "http error 429"} {
+		if strings.Contains(low, k) {
+			return "network"
+		}
+	}
+	return ""
+}
+
+func originOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return ""
+	}
+	return u.Scheme + "://" + u.Host
 }
 
 func firstSentence(s string) string {
@@ -313,12 +439,19 @@ func writeCookieFile(raw, cookie string) string {
 }
 
 // UpdateVideoEngine runs yt-dlp's self-updater.
-func UpdateVideoEngine() (string, error) {
+func UpdateVideoEngine() (string, error) { return updateVideoEngine(context.Background()) }
+
+func updateVideoEngine(ctx context.Context) (string, error) {
 	y := toolPath("yt-dlp")
 	if y == "" {
 		return "", errors.New("video engine not installed")
 	}
-	cmd := exec.Command(y, "-U")
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, y, "-U")
+	if p := proxyURLForTools(); p != "" {
+		cmd.Args = append(cmd.Args, "--proxy", p)
+	}
 	hideWindow(cmd)
 	out, err := cmd.CombinedOutput()
 	s := strings.TrimSpace(string(out))
