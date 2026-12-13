@@ -116,7 +116,7 @@ rm -rf "$STAGE" && mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
 DMG="$DIST/Tornado-$VERSION-mac.dmg"
-hdiutil create -quiet -volname "Tornado" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG"
+hdiutil create -quiet -volname "Tornado" -srcfolder "$STAGE" -fs HFS+ -format ULMO -ov "$DMG"
 (cd "$DIST" && shasum -a 256 "Tornado-$VERSION-mac.dmg" > SHA256SUMS-mac.txt)
 echo "Done -> $DIST"
 ls -l "$DIST"

@@ -131,6 +131,8 @@ jobs:
             sleep 1
           done
           if [ -z "$ok" ]; then cat smoke.log; kill $pid || true; exit 1; fi
+          test -f "$HOME/Library/Application Support/Tornado/extension/chrome-edge/manifest.json"
+          test -f "$HOME/Library/Application Support/Tornado/extension/firefox/manifest.json"
           dist/Tornado.app/Contents/Resources/bin/yt-dlp --version
           dist/Tornado.app/Contents/Resources/bin/ffmpeg -version | head -1
           dist/Tornado.app/Contents/Resources/bin/deno --version | head -1
