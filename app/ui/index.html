@@ -262,7 +262,7 @@ function metaText(d){
   switch(d.status){
     case "Downloading": if(d.note) return [d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done), d.note].join("  ·  ");
       return [d.size>0? `${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : fmtBytes(d.done), fmtSpeed(d.speed), fmtEta(d.eta)].filter(Boolean).join("  ·  ");
-    case "Connecting": return "Connecting…";
+    case "Connecting": return d.note || "Connecting…";
     case "Finishing": return "Finishing up…";
     case "Queued": return "Waiting in queue" + (d.size>0? "  ·  "+fmtBytes(d.size):"");
     case "Paused": return "Paused" + (d.size>0? `  ·  ${fmtBytes(d.done)} of ${fmtBytes(d.size)}` : "") + (d.size>0 && !d.resumable ? "  ·  will restart":"");

@@ -186,6 +186,7 @@ type extPayload struct {
 	Title     string   `json:"title"`
 	Links     []string `json:"links"`
 	Quality   string   `json:"quality"`
+	CookieJar string   `json:"cookieJar"` // the browser's cookies with domains and flags, for videos
 }
 
 func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, kind string) {
@@ -237,6 +238,11 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, kind string) 
 	}
 	if p.UserAgent != "" {
 		h["User-Agent"] = trunc(p.UserAgent, 500)
+	}
+	if kind == "video" || IsStreamURL(p.URL) {
+		if jar := cleanCookieJar(p.CookieJar); jar != "" {
+			h[cookieJarHeader] = jar
+		}
 	}
 	// a download whose link expired is waiting for a fresh address
 	if kind == "file" {

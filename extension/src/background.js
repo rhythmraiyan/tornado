@@ -83,8 +83,23 @@ async function sendFile(url, extra = {}) {
   return send("/add", { url, cookies: await cookiesFor(url), ...extra });
 }
 
+// The browser's cookies for a video with their real domains, paths and flags: yt-dlp gets an
+// exact copy of your sign-in (members-only, age-checked and private videos), not a guess.
+async function cookieJarFor(...urls) {
+  const seen = new Map();
+  for (const u of urls) {
+    if (!/^https?:/i.test(u || "")) continue;
+    try {
+      for (const c of await chrome.cookies.getAll({ url: u })) {
+        seen.set(c.domain + "\t" + c.path + "\t" + c.name, { d: c.domain, p: c.path, s: c.secure, h: c.hostOnly, e: Math.floor(c.expirationDate || 0), n: c.name, v: c.value });
+      }
+    } catch (e) {}
+  }
+  return seen.size ? JSON.stringify([...seen.values()].slice(0, 300)) : "";
+}
+
 async function sendVideo(url, extra = {}) {
-  return send("/video", { url, cookies: await cookiesFor(extra.pageUrl || url), ...extra });
+  return send("/video", { url, cookies: await cookiesFor(extra.pageUrl || url), cookieJar: await cookieJarFor(extra.pageUrl, url), ...extra });
 }
 
 function flash(text, color) {
