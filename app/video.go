@@ -108,7 +108,45 @@ func (e *videoError) Error() string { return e.msg }
 // yt-dlp then fails with "Unable to extract …". When that happens Tornado updates yt-dlp
 // and tries once more, so the user never has to know what yt-dlp is.
 func (it *Item) runVideo(ctx context.Context) error {
-	err := it.runVideoOnce(ctx)
+	it.lock()
+	target, page := it.URL, it.PageURL
+	it.unlock()
+	err := it.runVideoFrom(ctx, target)
+	var ve *videoError
+	if err == nil || ctx.Err() != nil || errors.As(err, &ve) && ve.network {
+		return err // a network failure is retried later from the same address
+	}
+	// The browser button sends the stream a page played (on sites yt-dlp doesn't know).
+	// Such addresses often carry a token that expires, and some need the page's
+	// player to work. The page itself is the fallback: yt-dlp reads a fresh stream from it.
+	if page == "" || page == target || !LooksLikeURL(page) {
+		return err
+	}
+	logf("%s the stream failed (%v); trying the page it came from", it.logTag(), err)
+	it.lock()
+	it.Error = ""
+	it.Status = "Connecting"
+	it.unlock()
+	if err2 := it.runVideoFrom(ctx, page); err2 == nil || ctx.Err() != nil {
+		return err2
+	}
+	it.lock()
+	it.Error = ve.msgOr(err) // the stream's error says more than the page's
+	it.unlock()
+	return err
+}
+
+func (e *videoError) msgOr(err error) string {
+	if e != nil {
+		return e.msg
+	}
+	return FriendlyError(err)
+}
+
+// runVideoFrom downloads from one address, updating the video engine once if it is
+// too old for the site.
+func (it *Item) runVideoFrom(ctx context.Context, target string) error {
+	err := it.runVideoOnce(ctx, target)
 	var ve *videoError
 	if err == nil || ctx.Err() != nil || !errors.As(err, &ve) || !ve.engine {
 		return err
@@ -129,7 +167,7 @@ func (it *Item) runVideo(ctx context.Context) error {
 		return err
 	}
 	logf("%s retrying with the updated video engine", it.logTag())
-	return it.runVideoOnce(ctx)
+	return it.runVideoOnce(ctx, target)
 }
 
 var (
@@ -154,7 +192,7 @@ func repairVideoEngine(ctx context.Context, tag string) bool {
 	return err == nil
 }
 
-func (it *Item) runVideoOnce(ctx context.Context) error {
+func (it *Item) runVideoOnce(ctx context.Context, target string) error {
 	ytdlp := toolPath("yt-dlp")
 	if ytdlp == "" {
 		it.lock()
@@ -171,7 +209,6 @@ func (it *Item) runVideoOnce(ctx context.Context) error {
 	for k, v := range it.Headers {
 		headers[k] = v
 	}
-	target := it.URL
 	it.Status = "Connecting"
 	it.unlock()
 	if err := os.MkdirAll(folder, 0o755); err != nil {

@@ -28,6 +28,7 @@ if [ "$1" = "-U" ]; then touch "$D/updated"; echo "Updated yt-dlp to stable@2026
 printf '%s\n' "$@" > "$D/args.txt"
 echo run >> "$D/runs.txt"
 out=""; cookies=""
+all="$*"
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift ;;
@@ -37,6 +38,14 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$cookies" ] && cp "$cookies" "$D/cookies.txt"
 case "$FAKE_MODE" in
+  fail)
+    echo "ERROR: [generic] Unsupported URL: $all" >&2
+    exit 1 ;;
+  stream403)
+    case "$all" in *.m3u8*)
+      echo "ERROR: [generic] Unable to download webpage: HTTP Error 403: Forbidden (caused by <HTTPError 403: Forbidden>)" >&2
+      exit 1 ;;
+    esac ;;
   network)
     echo "ERROR: [generic] Unable to download webpage: <urlopen error [Errno 11001] getaddrinfo failed> (caused by URLError)" >&2
     exit 1 ;;
@@ -258,5 +267,33 @@ func TestFinishedVideoCountsAsDuplicateWhileItsFileExists(t *testing.T) {
 	os.Remove(it.View().Path)
 	if m.findSameVideo("https://www.youtube.com/watch?v=abc", "") != nil {
 		t.Fatal("once its file is deleted, downloading it again is fine")
+	}
+}
+
+func TestExpiredStreamFallsBackToThePage(t *testing.T) {
+	dir := fakeYtDlp(t, "stream403")
+	m, _ := newTestManager(t)
+	it := m.Add(AddOptions{URL: "https://cdn.example.net/hls/master.m3u8?token=old", Video: true,
+		PageURL: "https://site.example.com/watch/42"})
+	v := waitStatus(t, it, "Completed", "Error")
+	if v.Status != "Completed" {
+		t.Fatalf("an expired stream should fall back to its page: %s %q", v.Status, v.Error)
+	}
+	args, _ := os.ReadFile(filepath.Join(dir, "args.txt"))
+	if !strings.Contains(string(args), "https://site.example.com/watch/42") {
+		t.Fatalf("the page wasn't tried:\n%s", args)
+	}
+}
+
+func TestStreamAndPageBothFailingKeepsTheStreamError(t *testing.T) {
+	fakeYtDlp(t, "fail")
+	m, _ := newTestManager(t)
+	it := m.Add(AddOptions{URL: "https://cdn.example.net/v.m3u8", Video: true, PageURL: "https://site.example.com/w"})
+	v := waitStatus(t, it, "Error", "Completed")
+	if v.Status != "Error" {
+		t.Fatalf("status %s", v.Status)
+	}
+	if !strings.Contains(v.Error, "No downloadable video") {
+		t.Fatalf("error %q", v.Error)
 	}
 }
