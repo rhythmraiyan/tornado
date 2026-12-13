@@ -365,10 +365,11 @@ func TestSensitiveHeadersNotStoredInPlainText(t *testing.T) {
 	it.lock()
 	c := it.Headers["Cookie"]
 	it.unlock()
-	if isWindows && c != "session=TOPSECRET123" {
-		t.Fatalf("cookie not restored on Windows: %q", c)
+	_, canSeal := sealBytes([]byte("x")) // Windows (DPAPI) and Mac (Keychain)
+	if canSeal && c != "session=TOPSECRET123" {
+		t.Fatalf("cookie not restored: %q", c)
 	}
-	if !isWindows && c != "" {
+	if !canSeal && c != "" {
 		t.Fatalf("cookie must be dropped where it can't be encrypted, got %q", c)
 	}
 }

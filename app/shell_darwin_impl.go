@@ -31,7 +31,6 @@ static NSString *TNStr(const char *s) { return s ? [NSString stringWithUTF8Strin
 @property (strong) NSMutableDictionary<NSString *, TNWindowCtl *> *windows;
 @property (strong) NSStatusItem *status;
 @property (strong) NSMenuItem *statusLine;
-@property (strong) WKProcessPool *pool;
 @property (strong) NSImage *icon;
 @end
 
@@ -92,7 +91,6 @@ static TNWindowCtl *makeWindow(NSString *key, NSString *url, CGFloat w, CGFloat 
 	win.title = @"Tornado";
 	win.releasedWhenClosed = NO;
 	WKWebViewConfiguration *cfg = [WKWebViewConfiguration new];
-	cfg.processPool = tnApp.pool;
 	WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0, 0, w, h) configuration:cfg];
 	web.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
 	TNWindowCtl *c = [TNWindowCtl new];
@@ -209,7 +207,6 @@ static void tn_run(int background, const char *mainURL, const void *icon, int ic
 		[NSApplication sharedApplication];
 		tnApp = [TNApp new];
 		tnApp.windows = [NSMutableDictionary new];
-		tnApp.pool = [WKProcessPool new];
 		tnApp.icon = [[NSImage alloc] initWithData:[NSData dataWithBytes:icon length:iconLen]];
 		NSApp.delegate = tnApp;
 		if (!NSBundle.mainBundle.bundleIdentifier) NSApp.applicationIconImage = tnApp.icon; // run outside an .app
