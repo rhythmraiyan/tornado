@@ -446,6 +446,45 @@ func (m *Manager) Get(id string) *Item {
 	return nil
 }
 
+// findSameVideo returns a download of the same video link (and quality, when one is
+// asked for) that is still in progress, or finished with its file still on disk.
+func (m *Manager) findSameVideo(link, quality string) *Item {
+	key := videoKey(link)
+	for _, it := range m.Items() {
+		it.lock()
+		same := it.Kind == "video" && videoKey(it.URL) == key &&
+			(quality == "" || it.Quality == "" || it.Quality == quality)
+		if same && it.Status == "Completed" {
+			same = it.Path != "" && exists(it.Path)
+		}
+		it.unlock()
+		if same {
+			return it
+		}
+	}
+	return nil
+}
+
+// videoKey identifies a video by its link, ignoring what only moves the player
+// (a start time, a playlist position, tracking).
+func videoKey(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	for _, k := range []string{"t", "start", "index", "pp", "si", "feature", "ab_channel", "utm_source", "utm_medium", "utm_campaign"} {
+		q.Del(k)
+	}
+	u.RawQuery = q.Encode()
+	u.Fragment = ""
+	u.Host = strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+	if u.Host == "m.youtube.com" || u.Host == "music.youtube.com" {
+		u.Host = "youtube.com"
+	}
+	return u.String()
+}
+
 func (m *Manager) Items() []*Item {
 	m.mu.Lock()
 	defer m.mu.Unlock()

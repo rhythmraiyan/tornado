@@ -442,6 +442,8 @@ function handleEvents(st){
     else if(e.type==="error") toast({icon:"err",color:"var(--red)",title:"Download failed",sub:e.text,goLabel:"Retry",go:()=>act("resume",{id:e.id}),sticky:true,key:"err:"+e.id});
     else if(e.type==="login") toast({icon:"key",color:"var(--orange)",title:"Sign-in needed",sub:e.text,goLabel:"Sign In",go:()=>openLogin(e.id),sticky:true,key:"login:"+e.id});
     else if(e.type==="update") toast({icon:"bolt",color:"var(--accent)",title:`Tornado ${e.text} is available`,goLabel:"Update",go:()=>act("installUpdate"),sticky:true,key:"upd"});
+    else if(e.type==="duplicate") toast({icon:"Video",color:"var(--accent)",title:"Already downloading",sub:e.text});
+    else if(e.type==="duplicateDone") toast({icon:"Video",color:"var(--green)",title:"Already downloaded",sub:e.text,goLabel:"Show",go:()=>act("reveal",{id:e.id})});
     else if(e.type==="refreshed") toast({icon:"refresh",color:"var(--green)",title:"Link refreshed — continuing",sub:e.text});
     else if(e.type==="sched") toast({icon:"calendar",color:"var(--accent)",title:e.text});
     else if(e.type==="after") toast({icon:"moon",color:"var(--accent)",title:{exit:"Quitting Tornado…",sleep:"Going to sleep…",shutdown:"Shutting down in 1 minute…"}[e.text]||e.text});

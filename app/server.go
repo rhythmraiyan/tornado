@@ -260,6 +260,26 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, kind string) 
 		}
 	}
 	video := kind == "video" || IsStreamURL(p.URL)
+	// the same video sent again (a second click, a page that reloads, the browser
+	// button and the right-click menu): point to the one already in the list instead
+	// of downloading it again (Restart in the list downloads it afresh on purpose)
+	if video {
+		if it := s.m.findSameVideo(p.URL, p.Quality); it != nil {
+			it.lock()
+			st := it.Status
+			it.unlock()
+			if st == "Paused" || st == "Error" {
+				it.Start()
+			}
+			kind := "duplicate"
+			if st == "Completed" {
+				kind = "duplicateDone"
+			}
+			s.m.push(kind, it.DisplayName(), it.ID)
+			writeJSON(w, 200, map[string]any{"ok": true, "id": it.ID, "duplicate": true})
+			return
+		}
+	}
 	fn := ""
 	if p.Filename != "" && !video {
 		fn = SafeFilename(p.Filename)

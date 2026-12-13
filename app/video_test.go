@@ -50,7 +50,7 @@ esac
 f=$(echo "$out" | sed 's/%(title).150B/Test clip/; s/%(id)s/abc/; s/%(ext)s/mp4/')
 mkdir -p "$(dirname "$f")"
 printf 'videodata' > "$f"
-echo "TORNADO|9|9|NA|1000|Test clip"
+echo "TORNADO|9|9|NA|1000|$f|Test clip"
 echo "TORNADOFILE|$f"
 `
 	if err := os.WriteFile(filepath.Join(dir, "yt-dlp"), []byte(script), 0o755); err != nil {
@@ -196,5 +196,67 @@ func TestClassifyVideoFailure(t *testing.T) {
 	}
 	if e := friendlyVideoError("ERROR: [youtube] x: Sign in to confirm your age. This video may be inappropriate for some users."); !strings.Contains(e, "signed-in") {
 		t.Fatalf("age gate not recognised: %q", e)
+	}
+}
+
+func TestVideoProgressDoesNotCountTwice(t *testing.T) {
+	var p videoProgress
+	// video file: 100 MB, fetched in pieces whose count steps back now and then
+	steps := []int64{10, 40, 38, 70, 69, 100}
+	var all, size int64
+	for _, d := range steps {
+		all, size = p.update("clip.f137.mp4", d<<20, 100<<20)
+	}
+	if all != 100<<20 || size != 100<<20 {
+		t.Fatalf("after the video: %d of %d, want 100 MB of 100 MB", all>>20, size>>20)
+	}
+	// then the audio file
+	all, size = p.update("clip.f140.m4a", 1<<20, 10<<20)
+	if all != 101<<20 || size != 110<<20 {
+		t.Fatalf("audio start: %d of %d MB", all>>20, size>>20)
+	}
+	all, size = p.update("clip.f140.m4a", 10<<20, 10<<20)
+	if all != 110<<20 || size != 110<<20 {
+		t.Fatalf("done: %d of %d MB", all>>20, size>>20)
+	}
+}
+
+func TestVideoKey(t *testing.T) {
+	same := []string{"https://www.youtube.com/watch?v=abc", "https://youtube.com/watch?v=abc&t=42s",
+		"https://m.youtube.com/watch?v=abc&feature=share", "https://www.youtube.com/watch?v=abc#comments"}
+	for _, u := range same[1:] {
+		if videoKey(u) != videoKey(same[0]) {
+			t.Errorf("%s should be the same video as %s", u, same[0])
+		}
+	}
+	if videoKey("https://www.youtube.com/watch?v=abd") == videoKey(same[0]) {
+		t.Error("different videos matched")
+	}
+}
+
+func TestSameVideoTwiceIsNotDownloadedTwice(t *testing.T) {
+	fakeYtDlp(t, "network") // keeps failing, so the first one stays unfinished
+	m, _ := newTestManager(t)
+	first := m.Add(AddOptions{URL: "https://www.youtube.com/watch?v=abc", Video: true, Quality: "1080p"})
+	waitStatus(t, first, "Error")
+	if it := m.findSameVideo("https://youtube.com/watch?v=abc&t=10s", ""); it != first {
+		t.Fatal("the same video should be found")
+	}
+	if it := m.findSameVideo("https://www.youtube.com/watch?v=abc", "720p"); it != nil {
+		t.Fatal("another quality is another download")
+	}
+}
+
+func TestFinishedVideoCountsAsDuplicateWhileItsFileExists(t *testing.T) {
+	fakeYtDlp(t, "ok")
+	m, _ := newTestManager(t)
+	it := m.Add(AddOptions{URL: "https://www.youtube.com/watch?v=abc", Video: true})
+	waitStatus(t, it, "Completed")
+	if m.findSameVideo("https://www.youtube.com/watch?v=abc", "") != it {
+		t.Fatal("a downloaded video whose file is there should count as a duplicate")
+	}
+	os.Remove(it.View().Path)
+	if m.findSameVideo("https://www.youtube.com/watch?v=abc", "") != nil {
+		t.Fatal("once its file is deleted, downloading it again is fine")
 	}
 }

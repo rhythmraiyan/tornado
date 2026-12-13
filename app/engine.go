@@ -91,7 +91,6 @@ type Item struct {
 	done         chan struct{}
 	stopped      bool
 	awaitRefresh bool
-	phaseBase    int64            // video: bytes of finished earlier phases
 	relinked     bool             // already fetched a fresh address after this one expired
 	triedSaved   bool             // the saved site login has been tried
 	noIfRange    bool             // the server's validators proved unreliable: don't send If-Range
@@ -338,7 +337,6 @@ func (it *Item) Reset() {
 	}
 	it.Segments = nil
 	it.DoneBytes = 0
-	it.phaseBase = 0
 	it.Size = -1
 	it.Resumable = false
 	it.FinalURL = ""
