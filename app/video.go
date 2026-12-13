@@ -238,6 +238,10 @@ func (it *Item) runVideoOnce(ctx context.Context, target string) error {
 		args = append(args, "--ffmpeg-location", ffmpeg)
 	}
 	args = append(args, videoFormat(q, ffmpeg != "", settings.CompatibleVideo)...)
+	wantSubs := settings.Subtitles != "" && q != "audio"
+	if wantSubs {
+		args = append(args, subtitleArgs(settings.Subtitles, ffmpeg != "")...)
+	}
 	if ua := headers["User-Agent"]; ua != "" {
 		args = append(args, "--user-agent", ua)
 	}
@@ -359,6 +363,11 @@ func (it *Item) runVideoOnce(ctx context.Context, target string) error {
 	if ctx.Err() != nil {
 		return nil
 	}
+	if err != nil && wantSubs && videoSaved(it) {
+		// the video is there; only its subtitles failed (YouTube often refuses them)
+		logf("%s finished without subtitles: %s", it.logTag(), lastErr)
+		err = nil
+	}
 	if err != nil {
 		logf("%s yt-dlp failed (%v); its last messages:\n    %s", it.logTag(), err, strings.Join(tail, "\n    "))
 		if lastErr == "" && len(tail) > 0 {
@@ -413,6 +422,9 @@ func friendlyVideoError(line string) string {
 		return "The video site changed and the video engine couldn't read it. Tornado tried updating it; try again later."
 	case strings.Contains(low, "private video") || strings.Contains(low, "members-only") || ageRe.MatchString(low):
 		return "This video needs a signed-in account (" + firstSentence(msg) + "). Use the browser button while signed in."
+	case strings.Contains(low, "logged-in") || strings.Contains(low, "login required") ||
+		strings.Contains(low, "requires authentication") || strings.Contains(low, "use --cookies"):
+		return "This site wants you signed in for this video. Use the browser button while signed in to the site, or set Settings → Video → Use my browser's login."
 	case strings.Contains(low, "could not copy") && strings.Contains(low, "cookie"):
 		return "Couldn't read your browser's login: close that browser completely, or pick Firefox in Settings → Video."
 	case strings.Contains(low, "unsupported url"):
@@ -564,4 +576,34 @@ func copyExecutable(src, dst string) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+// subtitleArgs asks yt-dlp for subtitles in one language (its regional variants too,
+// and the automatic captions when there are no real ones). With FFmpeg they're built
+// into the video file; without it they're saved next to it. --ignore-errors keeps a
+// refused subtitle from stopping the video itself.
+func subtitleArgs(lang string, ffmpeg bool) []string {
+	lang = strings.ToLower(strings.TrimSpace(lang))
+	if !regexp.MustCompile(`^[a-z]{2,3}$`).MatchString(lang) {
+		lang = "en"
+	}
+	args := []string{"--write-subs", "--write-auto-subs", "--sub-langs", lang + "," + lang + "-.*,-live_chat", "--ignore-errors"}
+	if ffmpeg {
+		args = append(args, "--embed-subs")
+	} else {
+		args = append(args, "--sub-format", "srt/vtt/best")
+	}
+	return args
+}
+
+// videoSaved: yt-dlp reported the finished file and it's on disk.
+func videoSaved(it *Item) bool {
+	it.lock()
+	p := it.Path
+	it.unlock()
+	if p == "" {
+		return false
+	}
+	fi, err := os.Stat(p)
+	return err == nil && fi.Size() > 0
 }

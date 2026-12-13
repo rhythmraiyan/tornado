@@ -142,6 +142,8 @@
       <div class="pref"><div class="t"><div>Default quality</div><small>Used by the browser button and the clipboard.</small></div>
         <select class="mini" id="setQuality"><option value="best">Best</option><option value="1080p">1080p</option><option value="720p">720p</option><option value="480p">480p</option><option value="audio">Audio (MP3)</option></select></div>
       <div class="pref"><div class="t"><div>Prefer MP4 that plays everywhere</div><small>H.264 video + AAC audio. Turn off for 4K/8K (VP9/AV1).</small></div><div class="switch" data-key="compatible_video"></div></div>
+      <div class="pref"><div class="t"><div>Subtitles</div><small>Downloaded with each video and built into the file. The site's automatic captions are used when there are no others.</small></div>
+        <select class="mini" id="setSubs"><option value="">Off</option><option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option><option value="pt">Portuguese</option><option value="it">Italian</option><option value="ru">Russian</option><option value="ar">Arabic</option><option value="hi">Hindi</option><option value="bn">Bengali</option><option value="ur">Urdu</option><option value="id">Indonesian</option><option value="tr">Turkish</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option><option value="vi">Vietnamese</option></select></div>
       <div class="pref"><div class="t"><div>Use my browser's login</div><small>Fixes "confirm you're not a bot" and private videos. Firefox works best; close Chrome/Edge first.</small></div>
         <select class="mini" id="setCookies"><option value="">Off</option><option value="firefox">Firefox</option><option value="edge">Edge</option><option value="chrome">Chrome</option><option value="brave">Brave</option></select></div>
       <div class="pref"><div class="t"><div>Video engine</div><small id="setEngine">yt-dlp · Deno · FFmpeg</small></div><button class="btn" id="setUpdate" style="padding:0 12px">Update</button></div>
@@ -182,8 +184,8 @@
 <!-- grab sheet -->
 <div class="veil" id="vGrab"><div class="sheet wide">
   <h2>Grab Links</h2>
-  <p class="lead" id="grabLead">Find every downloadable file on a web page.</p>
-  <div class="inline-input"><input class="in" id="grabURL" placeholder="https://example.com/files" spellcheck="false"><button class="btn blue" id="grabGo" style="padding:0 16px">Find Files</button></div>
+  <p class="lead" id="grabLead">Find every downloadable file on a web page, or every video in a playlist.</p>
+  <div class="inline-input"><input class="in" id="grabURL" placeholder="A web page, or a YouTube playlist or channel" spellcheck="false"><button class="btn blue" id="grabGo" style="padding:0 16px">Find Files</button></div>
   <div class="chips" id="grabChips"></div>
   <div class="grab-list" id="grabList" style="display:none"></div>
   <div class="hint" id="grabHint"></div>
@@ -456,6 +458,8 @@ function handleEvents(st){
     else if(e.type==="duplicate") toast({icon:"Video",color:"var(--accent)",title:"Already downloading",sub:e.text});
     else if(e.type==="duplicateDone") toast({icon:"Video",color:"var(--green)",title:"Already downloaded",sub:e.text,goLabel:"Show",go:()=>act("reveal",{id:e.id})});
     else if(e.type==="refreshed") toast({icon:"refresh",color:"var(--green)",title:"Link refreshed — continuing",sub:e.text});
+    else if(e.type==="playlist") toast({icon:"Video",color:"var(--accent)",title:e.text,key:"playlist"});
+    else if(e.type==="playlistError" && ($$('.toast[data-key="playlist"]').forEach(n=>n.remove()), true)) toast({icon:"err",color:"var(--red)",title:"Couldn't read the playlist",sub:e.text,sticky:true});
     else if(e.type==="sched") toast({icon:"calendar",color:"var(--accent)",title:e.text});
     else if(e.type==="after") toast({icon:"moon",color:"var(--accent)",title:{exit:"Quitting Tornado…",sleep:"Going to sleep…",shutdown:"Shutting down in 1 minute…"}[e.text]||e.text});
   }
@@ -468,7 +472,7 @@ function handleEvents(st){
       goLabel:"Download",go:()=>act("add",{urls:c.url,video:c.video,showWindow:true}).then(()=>act("dismissClipboard"))});
     if(t) t._onclose = () => act("dismissClipboard");
   }
-  if(st.grab && st.grab.length && grabShown!==st.grab){ grabShown = st.grab; openGrab(st.grab, st.grabPage); act("dismissGrab"); }
+  if(st.grab && st.grab.length && grabShown!==st.grab){ grabShown = st.grab; openGrab(st.grab, st.grabPage, st.grabTitle); act("dismissGrab"); }
 }
 
 async function poll(){
@@ -539,7 +543,7 @@ function openSettings(tab){
   $("#setFolder").textContent = s.folder; $("#setPick").style.display = S.native? "":"none";
   $$("#vSet .stepper").forEach(st=>st.querySelector("b").textContent=s[st.dataset.key]);
   $$("#vSet .switch[data-key]").forEach(sw=>sw.classList.toggle("on",!!s[sw.dataset.key]));
-  $("#setLimit").value = s.speed_limit_kbps||0; $("#setQuality").value = s.video_quality||"best"; $("#setCookies").value = s.cookies_from_browser||"";
+  $("#setLimit").value = s.speed_limit_kbps||0; $("#setQuality").value = s.video_quality||"best"; $("#setCookies").value = s.cookies_from_browser||""; $("#setSubs").value = s.subtitles||"";
   $("#setTypes").value = s.catch_types||""; $("#setSites").value = s.excluded_sites||"";
   $("#setProxyURL").value = s.proxy_url||""; syncProxy();
   $("#setEngine").textContent = S.videoAvailable ? ("yt-dlp" + (S.ffmpeg? " · FFmpeg":"") + " — ready") : "Not installed";
@@ -569,6 +573,7 @@ $$("#vSet .switch[data-key]").forEach(sw=>sw.onclick=()=>{ sw.classList.toggle("
 $("#setLimit").onchange = e => saveSet({speed_limit_kbps: Math.max(0, parseInt(e.target.value||"0",10)||0)});
 $("#setQuality").onchange = e => saveSet({video_quality:e.target.value});
 $("#setCookies").onchange = e => saveSet({cookies_from_browser:e.target.value});
+$("#setSubs").onchange = e => saveSet({subtitles:e.target.value});
 $("#setTypes").onchange = e => saveSet({catch_types:e.target.value.replace(/[.,]/g," ").trim()});
 $("#setSites").onchange = e => saveSet({excluded_sites:e.target.value.trim()});
 $("#setPick").onclick = async () => { const r = await act("pickFolder",{current:S.settings.folder}); if(r.folder){ await saveSet({folder:r.folder}); $("#setFolder").textContent=r.folder; } };
@@ -614,11 +619,18 @@ $("#schAfter").onchange = e => saveSet({scheduler_after:e.target.value});
 
 /* grabber */
 let grabItems = [], grabSel = new Set(), grabCat = "All";
-function openGrab(list, page){
+function openGrab(list, page, title){
+  $$('.toast[data-key="playlist"]').forEach(n=>n.remove());
   grabItems = list||[]; grabSel = new Set(grabItems.map(x=>x.url)); grabCat="All";
   $("#grabURL").value = page||""; $("#grabHint").textContent="";
-  $("#grabLead").textContent = list? `Found ${grabItems.length} files on ${hostOf(page)||"the page"}.` : "Find every downloadable file on a web page.";
+  grabLeadFor(page, title);
   renderGrab(); openSheet("#vGrab"); if(!list) setTimeout(()=>$("#grabURL").focus(),60);
+}
+function grabLeadFor(page, title){
+  const vids = grabItems.length && grabItems.every(x=>x.video);
+  $("#grabLead").textContent = !grabItems.length ? "Find every downloadable file on a web page, or every video in a playlist." :
+    vids ? `${grabItems.length} videos in ${title? "“"+title+"”" : "this playlist"}. Pick the ones to download.` :
+    `Found ${grabItems.length} files on ${hostOf(page)||"the page"}.`;
 }
 function renderGrab(){
   const cats = ["All", ...new Set(grabItems.map(x=>x.category))];
@@ -627,7 +639,7 @@ function renderGrab(){
   grabItems.filter(x=>grabCat==="All"||x.category===grabCat).forEach(x=>{
     const r = el("div","grab-row"); const c=el("div","chk"+(grabSel.has(x.url)?" on":""),I.check);
     c.onclick=()=>{ grabSel.has(x.url)?grabSel.delete(x.url):grabSel.add(x.url); c.classList.toggle("on"); countGrab(); };
-    const n=el("span","nm"); n.textContent=x.name||x.url; n.title=x.url; const e=el("span","ex"); e.textContent=(x.ext||"").toUpperCase();
+    const n=el("span","nm"); n.textContent=x.name||x.url; n.title=x.url; const e=el("span","ex"); e.textContent=x.video? (x.duration||"VIDEO") : (x.ext||"").toUpperCase();
     r.append(c,n,e); L.append(r);
   });
   countGrab();
@@ -639,12 +651,18 @@ $("#grabGo").onclick = async () => {
   if(!r.ok){ $("#grabHint").textContent=r.error; $("#grabHint").style.color="var(--red)"; return; }
   grabItems = r.links||[]; grabSel = new Set(grabItems.map(x=>x.url)); grabCat="All";
   $("#grabHint").textContent = grabItems.length? "" : "No downloadable files found on that page.";
+  grabLeadFor($("#grabURL").value.trim(), r.title);
   renderGrab();
 };
 $("#grabURL").addEventListener("keydown", e => { if(e.key==="Enter") $("#grabGo").click(); });
 $("#grabAll").onclick = () => { const vis = grabItems.filter(x=>grabCat==="All"||x.category===grabCat); const all = vis.every(x=>grabSel.has(x.url));
   vis.forEach(x=> all? grabSel.delete(x.url) : grabSel.add(x.url)); renderGrab(); };
-$("#grabDl").onclick = async () => { await act("add",{list:[...grabSel]}); closeSheet($("#vGrab")); toast({icon:"all",color:"var(--accent)",title:`Added ${grabSel.size} downloads`}); };
+$("#grabDl").onclick = async () => {
+  const vids = grabItems.filter(x=>x.video && grabSel.has(x.url)).map(x=>x.url);
+  const files = [...grabSel].filter(u=>!vids.includes(u));
+  if(files.length) await act("add",{list:files});
+  if(vids.length) await act("add",{list:vids, video:true});
+  closeSheet($("#vGrab")); toast({icon:vids.length?"Video":"all",color:"var(--accent)",title:`Added ${grabSel.size} ${vids.length&&!files.length?"videos":"downloads"}`}); };
 
 /* refresh link */
 let refId = null;
@@ -708,7 +726,7 @@ document.addEventListener("dragover", e => e.preventDefault());
 document.addEventListener("drop", e => { e.preventDefault(); dragN=0; $("#drop").classList.remove("show");
   const t = e.dataTransfer.getData("text/uri-list") || e.dataTransfer.getData("text/plain"); if(t) openAdd(t.trim()); });
 
-window.tornadoView = v => { if(v==="add") openAdd(); else if(v==="grab" && S && S.grab) openGrab(S.grab,S.grabPage); else if(v==="settings") openSettings(); };
+window.tornadoView = v => { if(v==="add") openAdd(); else if(v==="grab" && S && S.grab) openGrab(S.grab,S.grabPage,S.grabTitle); else if(v==="settings") openSettings(); };
 poll();
 </script>
 </body>

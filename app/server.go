@@ -220,6 +220,7 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, kind string) 
 		s.m.mu.Lock()
 		s.m.pendingGrab = links
 		s.m.grabPage = p.PageURL
+		s.m.grabTitle = ""
 		s.m.mu.Unlock()
 		s.shell.ShowMain("grab")
 		writeJSON(w, 200, map[string]any{"ok": true})
@@ -227,6 +228,11 @@ func (s *Server) handleExt(w http.ResponseWriter, r *http.Request, kind string) 
 	}
 	if !LooksLikeURL(p.URL) {
 		writeJSON(w, 400, map[string]any{"error": "bad url"})
+		return
+	}
+	if kind == "video" && IsPlaylistURL(p.URL) {
+		s.m.OpenPlaylist(p.URL) // pick the videos in Grab Links
+		writeJSON(w, 200, map[string]any{"ok": true, "playlist": true})
 		return
 	}
 	h := map[string]string{}
@@ -389,6 +395,11 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 			fail(err.Error())
 			return
 		}
+		if len(urls) == 1 && IsPlaylistURL(urls[0]) {
+			m.OpenPlaylist(urls[0])
+			writeJSON(w, 200, map[string]any{"ok": true, "added": 0, "playlist": true})
+			return
+		}
 		for _, u := range urls {
 			m.Add(AddOptions{URL: u, Folder: str("folder"), Connections: num("connections"),
 				Video: boolean("video") || IsStreamURL(u), Quality: str("quality"), Paused: boolean("paused"),
@@ -518,6 +529,18 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		ok()
 	case "grab":
+		if u := str("url"); IsVideoSite(u) || IsPlaylistURL(u) {
+			// a playlist or channel: list its videos (a single video falls through)
+			title, videos, err := listPlaylist(r.Context(), u)
+			if err == nil && len(videos) > 0 {
+				writeJSON(w, 200, map[string]any{"ok": true, "links": videos, "title": title})
+				return
+			}
+			if err != nil && IsPlaylistURL(u) {
+				fail(err.Error())
+				return
+			}
+		}
 		links, err := grabLinks(str("url"))
 		if err != nil {
 			fail(FriendlyError(err))
@@ -630,11 +653,12 @@ func (s *Server) state(since int) map[string]any {
 	clip := s.m.clipSuggest
 	grab := s.m.pendingGrab
 	grabPage := s.m.grabPage
+	grabTitle := s.m.grabTitle
 	s.m.mu.Unlock()
 	return map[string]any{"downloads": views, "settings": currentSettings(), "totalSpeed": s.m.TotalSpeed(),
 		"clipboard": clip, "events": ev, "eventSeq": seq, "videoAvailable": VideoAvailable(),
 		"ffmpeg": toolPath("ffmpeg") != "", "native": hasNativeUI, "version": AppVersion,
-		"grab": grab, "grabPage": grabPage, "platform": platformName(), "update": currentUpdate()}
+		"grab": grab, "grabPage": grabPage, "grabTitle": grabTitle, "platform": platformName(), "update": currentUpdate()}
 }
 
 // ------------------------------------------------------------------ site grabber

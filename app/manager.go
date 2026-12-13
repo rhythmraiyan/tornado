@@ -36,6 +36,7 @@ type Settings struct {
 	BrowserIntegration bool      `json:"browser_integration"`
 	VideoQuality       string    `json:"video_quality"`
 	CompatibleVideo    bool      `json:"compatible_video"`
+	Subtitles          string    `json:"subtitles"` // "" (off) or a language code such as "en"
 	StartWithWindows   bool      `json:"start_with_windows"`
 	CloseToTray        bool      `json:"close_to_tray"`
 	ShowProgress       bool      `json:"show_progress"`
@@ -168,6 +169,7 @@ type Manager struct {
 	clipSuggest map[string]any
 	pendingGrab []map[string]string
 	grabPage    string
+	grabTitle   string            // a playlist's name
 	annMu       sync.Mutex        // guards seenDone and seenErr
 	seenDone    map[string]bool   // "completed" already announced
 	seenErr     map[string]bool   // error/login already announced

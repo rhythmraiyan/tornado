@@ -14,6 +14,7 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 - 🐛 Fixed: concurrent saves could tear `state.json` and lose the download list (found by the race detector)
 
 ## Done in 2.2
+- ✅ **Playlists and channels**: a playlist link lists its videos in Grab Links to pick from, one download each (IDM can't pick); **subtitles** in your language, built into the video
 - ✅ **Tornado for Mac**: one universal app (Apple silicon and Intel, macOS 11+), menu bar item, Keychain-sealed logins, disk image built and smoke-tested in CI. Needs an Apple Developer ID (owner action) to open without the right-click step
 - ✅ **Batch downloads** with `[001-120]` / `[a-f]` ranges (IDM's "Add batch download")
 - ✅ **Command line**: `Tornado.exe <url>`, `--add`, `--folder`, `--video`, `--quality`, `--paused` (IDM's `/d /p /a`)
@@ -83,7 +84,7 @@ MDM ([anefzaoui/misterdownloadmanager](https://github.com/anefzaoui/misterdownlo
 | P0 | **Extension in the Chrome Web Store and Firefox Add-ons** | Tornado still needs "Load unpacked". Needs a store account (owner action); the packaging is ready |
 | P0 | **Signed builds / SmartScreen** | Neither is signed yet; MDM documents a code-signing policy |
 | P0 | **Torrents and magnet links** | Large: a Go torrent library (anacrolix/torrent) |
-| P1 | **Video playlists, subtitles, audio-only / video-only**, real quality list in the popup | yt-dlp already does it; Tornado needs the options and one item per playlist entry |
+| P1 | Real quality list in the popup, video-only | **Playlists, channels and subtitles are done (2.2)**; audio-only (MP3) was already there |
 | P1 | **Preview while downloading** (play a video from the start as it arrives) | Sequential first parts, open with the player |
 | P1 | **Site rules**: User-Agent, headers, connections, proxy per site; **mirrors** | |
 | P1 | **Auto-extract archives** after download; GitHub release / "Index of" / FTP folder listing in Grab Links | |

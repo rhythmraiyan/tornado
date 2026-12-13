@@ -29,6 +29,10 @@ printf '%s\n' "$@" > "$D/args.txt"
 echo run >> "$D/runs.txt"
 out=""; cookies=""
 all="$*"
+case "$all" in *--flat-playlist*)
+  if [ -f "$D/playlist.json" ]; then cat "$D/playlist.json"; else echo '{"_type":"video","id":"abc","title":"One"}'; fi
+  exit 0 ;;
+esac
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) out="$2"; shift ;;
@@ -61,6 +65,10 @@ mkdir -p "$(dirname "$f")"
 printf 'videodata' > "$f"
 echo "TORNADO|9|9|NA|1000|$f|Test clip"
 echo "TORNADOFILE|$f"
+if [ "$FAKE_MODE" = subsfail ]; then
+  echo "ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests" >&2
+  exit 1
+fi
 `
 	if err := os.WriteFile(filepath.Join(dir, "yt-dlp"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
