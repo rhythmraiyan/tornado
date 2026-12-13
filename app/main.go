@@ -211,3 +211,30 @@ func main() {
 	}
 	m.Save()
 }
+
+// fitSize shrinks a window size to fit an area (the screen's work area), keeping a margin.
+func fitSize(w, h, areaW, areaH int) (int, int) {
+	if areaW > 0 && w > areaW-16 {
+		w = areaW - 16
+	}
+	if areaH > 0 && h > areaH-16 {
+		h = areaH - 16
+	}
+	return w, h
+}
+
+// nearestExisting is the folder itself or its closest parent that exists, so a folder
+// picker opens near a download folder that hasn't been created yet.
+func nearestExisting(dir string) string {
+	for dir != "" {
+		if exists(dir) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+	return ""
+}

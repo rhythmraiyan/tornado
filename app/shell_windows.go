@@ -42,6 +42,8 @@ var (
 
 	pShowWindow          = user32.NewProc("ShowWindow")
 	pSetForeground       = user32.NewProc("SetForegroundWindow")
+	pGetForeground       = user32.NewProc("GetForegroundWindow")
+	pGetWindowPid        = user32.NewProc("GetWindowThreadProcessId")
 	pIsIconic            = user32.NewProc("IsIconic")
 	pMessageBoxW         = user32.NewProc("MessageBoxW")
 	pOpenClipboard       = user32.NewProc("OpenClipboard")
@@ -169,8 +171,14 @@ func (s *winShell) Run(background bool) {
 	s.mainHwnd = uintptr(w.Window())
 	styleWindow(s.mainHwnd)
 	sc := dpiScale(s.mainHwnd)
-	w.SetSize(int(1180*sc), int(760*sc), webview2.HintNone)
-	w.SetSize(int(860*sc), int(560*sc), webview2.HintMin)
+	// never larger than the screen's work area: on a small or zoomed screen a too-tall
+	// window gets its title bar pushed off the top, and then it can't be moved
+	var wa rect
+	pSystemParametersInf.Call(0x0030, 0, uintptr(unsafe.Pointer(&wa)), 0) // SPI_GETWORKAREA
+	fitW, fitH := fitSize(int(1180*sc), int(760*sc), int(wa.R-wa.L), int(wa.B-wa.T))
+	minW, minH := fitSize(int(860*sc), int(560*sc), fitW, fitH)
+	w.SetSize(fitW, fitH, webview2.HintNone)
+	w.SetSize(minW, minH, webview2.HintMin)
 	webview2.SetCloseHandler(w, func() bool {
 		if currentSettings().CloseToTray {
 			pShowWindow.Call(s.mainHwnd, 0) // SW_HIDE
@@ -180,8 +188,8 @@ func (s *winShell) Run(background bool) {
 		return false
 	})
 	w.Navigate(fmt.Sprintf("http://127.0.0.1:%d%s", BridgePort, startPage))
+	s.center(s.mainHwnd) // also when starting in the tray: the size changed above
 	if !background {
-		s.center(s.mainHwnd)
 		pShowWindow.Call(s.mainHwnd, 5)
 		pSetForeground.Call(s.mainHwnd)
 	}
@@ -464,6 +472,11 @@ func (s *winShell) ReadClipboard() string {
 		return ""
 	}
 	s.lastSeq = seq
+	// Open, read and close must happen on one OS thread: Go may move a goroutine between
+	// threads, and a CloseClipboard from another thread fails and leaves the clipboard
+	// locked, so copy and paste stop working in other programs.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if r, _, _ := pOpenClipboard.Call(0); r == 0 {
 		return ""
 	}
@@ -485,6 +498,8 @@ func (s *winShell) ReadClipboard() string {
 }
 
 func (s *winShell) WriteClipboard(text string) {
+	runtime.LockOSThread() // see ReadClipboard
+	defer runtime.UnlockOSThread()
 	if r, _, _ := pOpenClipboard.Call(0); r == 0 {
 		return
 	}
@@ -497,6 +512,9 @@ func (s *winShell) WriteClipboard(text string) {
 		return
 	}
 	p, _, _ := pGlobalLock.Call(h)
+	if p == 0 {
+		return
+	}
 	copy(unsafe.Slice((*uint16)(unsafe.Pointer(p)), len(u)), u)
 	pGlobalUnlock.Call(h)
 	pSetClipboardData.Call(13, h)
@@ -673,7 +691,21 @@ func comCall(obj uintptr, idx int, args ...uintptr) uintptr {
 	return r
 }
 
+// pickerOwner is the Tornado window the user is in (the always-on-top "Download File
+// Info" dialog, say), so the folder picker opens in front of it, not hidden behind it.
+func (s *winShell) pickerOwner() uintptr {
+	if fg, _, _ := pGetForeground.Call(); fg != 0 {
+		var pid uint32
+		pGetWindowPid.Call(fg, uintptr(unsafe.Pointer(&pid)))
+		if int(pid) == os.Getpid() {
+			return fg
+		}
+	}
+	return s.mainHwnd
+}
+
 func (s *winShell) PickFolder(current string) string {
+	owner := s.pickerOwner()
 	res := make(chan string, 1)
 	go func() {
 		runtime.LockOSThread()
@@ -691,7 +723,8 @@ func (s *winShell) PickFolder(current string) string {
 		comCall(dlg, 10, uintptr(unsafe.Pointer(&opts)))                             // GetOptions
 		comCall(dlg, 9, uintptr(opts|0x20|0x40|0x800))                               // SetOptions: PICKFOLDERS|FORCEFILESYSTEM|PATHMUSTEXIST
 		comCall(dlg, 17, uintptr(unsafe.Pointer(utf16("Choose a download folder")))) // SetTitle
-		if current != "" && exists(current) {
+		current = nearestExisting(current)
+		if current != "" {
 			var item uintptr
 			if r, _, _ := pSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(utf16(current))), 0,
 				uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&item))); r == 0 && item != 0 {
@@ -699,7 +732,7 @@ func (s *winShell) PickFolder(current string) string {
 				comCall(item, 2)
 			}
 		}
-		if hr := comCall(dlg, 3, s.mainHwnd); hr != 0 { // Show
+		if hr := comCall(dlg, 3, owner); hr != 0 { // Show
 			res <- ""
 			return
 		}

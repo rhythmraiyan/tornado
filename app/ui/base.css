@@ -107,7 +107,8 @@ svg{display:block}
   margin-bottom:22px;box-shadow:0 10px 30px rgba(0,0,0,.18)}
 .empty h2{font-family:var(--font-display);font-size:21px;font-weight:600;color:var(--text);letter-spacing:-.02em}
 .empty p{margin-top:6px;font-size:13.5px;max-width:340px;line-height:1.5}
-.empty .primary{margin-top:20px}
+.empty > .primary{margin-top:20px}
+.empty-acts{display:flex;gap:8px;align-items:center;margin-top:20px}
 
 /* ---------- inspector */
 .insp{width:0;overflow:hidden;transition:width .28s cubic-bezier(.2,.8,.2,1);border-left:.5px solid var(--hair);background:var(--surface-2)}

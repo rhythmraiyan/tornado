@@ -505,7 +505,7 @@ func main() {
 	installed := false
 	finalDir := dir
 	_ = w.Bind("tornadoInfo", func() map[string]any {
-		return map[string]any{"version": version, "dir": dir, "update": existing != "", "size": "about 480 MB"}
+		return map[string]any{"version": version, "dir": dir, "update": existing != "", "size": installedSize()}
 	})
 	_ = w.Bind("tornadoPick", func(cur string) bool {
 		go func() {
@@ -559,4 +559,21 @@ func main() {
 	_ = installed
 	w.SetHtml(setupHTML)
 	w.Run()
+}
+
+// installedSize is the disk space Tornado takes once installed, as the setup page shows it.
+func installedSize() string {
+	zr, err := zip.NewReader(bytes.NewReader(payload), int64(len(payload)))
+	if err != nil {
+		return ""
+	}
+	var total int64
+	for _, f := range zr.File {
+		total += int64(f.UncompressedSize64)
+	}
+	mb := (total + 5<<20) / (10 << 20) * 10 // to the nearest 10 MB
+	if mb < 10 {
+		mb = 10
+	}
+	return fmt.Sprintf("about %d MB", mb)
 }

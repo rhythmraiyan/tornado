@@ -85,6 +85,9 @@ static BOOL isLocal(NSURL *u) {
 @end
 
 static TNWindowCtl *makeWindow(NSString *key, NSString *url, CGFloat w, CGFloat h, BOOL main, BOOL center) {
+	// never larger than the screen (minus the menu bar and Dock), or the title bar ends up out of reach
+	NSRect vis = NSScreen.mainScreen.visibleFrame;
+	if (vis.size.width > 0) { w = MIN(w, vis.size.width - 16); h = MIN(h, vis.size.height - 16); }
 	NSWindowStyleMask m = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
 	if (main) m |= NSWindowStyleMaskResizable;
 	NSWindow *win = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, w, h) styleMask:m backing:NSBackingStoreBuffered defer:NO];
@@ -99,7 +102,7 @@ static TNWindowCtl *makeWindow(NSString *key, NSString *url, CGFloat w, CGFloat 
 	win.delegate = c;
 	win.contentView = web;
 	if (main) {
-		win.minSize = NSMakeSize(860, 560);
+		win.minSize = NSMakeSize(MIN(860, w), MIN(560, h));
 		win.frameAutosaveName = @"TornadoMain";
 		if (![win setFrameUsingName:@"TornadoMain"]) [win center];
 	} else if (center) {

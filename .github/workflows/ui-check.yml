@@ -1,0 +1,46 @@
+name: UI check
+
+# Opens Tornado's windows on a real Mac and a real Windows desktop and screenshots them.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["claude/ui-check*", "claude/mac-ui-check*"]
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Build (without video tools)
+        run: ./scripts/build-mac.sh 2.2.0-uicheck --skip-tools
+      - name: Open windows and take screenshots
+        run: ./scripts/mac-ui-check.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac-ui-check
+          path: dist/ui-check/
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Build (without video tools)
+        shell: pwsh
+        run: ./scripts/build.ps1 -Version 2.2.0-uicheck -SkipTools
+      - name: Install, open windows and take screenshots
+        shell: pwsh
+        run: ./scripts/win-ui-check.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-ui-check
+          path: dist/ui-check/

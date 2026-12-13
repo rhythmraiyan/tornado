@@ -46,7 +46,7 @@
         <div class="big" id="markBig"></div>
         <h2 id="emptyTitle">No downloads yet</h2>
         <p id="emptyText"></p>
-        <div style="display:flex;gap:8px">
+        <div class="empty-acts">
           <button class="primary" id="btnAdd2"><span id="icPlus2"></span>Add Download</button>
           <button class="btn" id="btnSetupExt" style="padding:0 16px;height:32px;border-radius:999px">Set up browser</button>
         </div>
@@ -477,7 +477,9 @@ async function poll(){
 }
 
 /* ---------- sheets */
-function openSheet(id){ $$(".pop.show").forEach(p=>p.classList.remove("show")); const v=$(id); v.classList.add("show"); requestAnimationFrame(()=>v.classList.add("vis")); }
+function openSheet(id){ $$(".pop.show").forEach(p=>p.classList.remove("show")); const v=$(id);
+  $$(".veil.show").forEach(o=>{ if(o!==v) o.classList.remove("show","vis"); }); // one sheet at a time
+  v.classList.add("show"); requestAnimationFrame(()=>v.classList.add("vis")); }
 function closeSheet(v){ v.classList.remove("vis"); setTimeout(()=>v.classList.remove("show"),200); }
 $$(".veil").forEach(v=>{ v.addEventListener("mousedown",e=>{ if(e.target===v) closeSheet(v); });
   v.querySelectorAll("[data-close]").forEach(b=>b.onclick=()=>closeSheet(v)); });

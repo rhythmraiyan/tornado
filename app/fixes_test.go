@@ -205,3 +205,22 @@ func TestUpdateAssetPerPlatform(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowFitsSmallScreens(t *testing.T) {
+	if w, h := fitSize(1180, 760, 1024, 728); w != 1008 || h != 712 {
+		t.Fatalf("1024x768 screen: %dx%d", w, h)
+	}
+	if w, h := fitSize(1180, 760, 2560, 1400); w != 1180 || h != 760 {
+		t.Fatalf("big screen changed the size: %dx%d", w, h)
+	}
+}
+
+func TestPickerStartsAtNearestExistingFolder(t *testing.T) {
+	d := t.TempDir()
+	if got := nearestExisting(filepath.Join(d, "Tornado", "Programs")); got != d {
+		t.Fatalf("got %q, want %q", got, d)
+	}
+	if nearestExisting("") != "" {
+		t.Fatal("empty path")
+	}
+}
