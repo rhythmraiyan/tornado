@@ -222,3 +222,19 @@ func fitSize(w, h, areaW, areaH int) (int, int) {
 	}
 	return w, h
 }
+
+// nearestExisting is the folder itself or its closest parent that exists, so a folder
+// picker opens near a download folder that hasn't been created yet.
+func nearestExisting(dir string) string {
+	for dir != "" {
+		if exists(dir) {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+	return ""
+}

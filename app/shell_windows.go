@@ -723,7 +723,8 @@ func (s *winShell) PickFolder(current string) string {
 		comCall(dlg, 10, uintptr(unsafe.Pointer(&opts)))                             // GetOptions
 		comCall(dlg, 9, uintptr(opts|0x20|0x40|0x800))                               // SetOptions: PICKFOLDERS|FORCEFILESYSTEM|PATHMUSTEXIST
 		comCall(dlg, 17, uintptr(unsafe.Pointer(utf16("Choose a download folder")))) // SetTitle
-		if current != "" && exists(current) {
+		current = nearestExisting(current)
+		if current != "" {
 			var item uintptr
 			if r, _, _ := pSHCreateItemFromParsingName.Call(uintptr(unsafe.Pointer(utf16(current))), 0,
 				uintptr(unsafe.Pointer(&iidIShellItem)), uintptr(unsafe.Pointer(&item))); r == 0 && item != 0 {

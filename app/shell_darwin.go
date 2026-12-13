@@ -60,7 +60,7 @@ func (s *macShell) OpenConfirm(id string) {
 
 func (s *macShell) CloseProgress(id string) { cCloseWindow(id) }
 
-func (s *macShell) PickFolder(current string) string { return cPickFolder(current) }
+func (s *macShell) PickFolder(current string) string { return cPickFolder(nearestExisting(current)) }
 
 func (s *macShell) OpenPath(p string) bool { return exec.Command("/usr/bin/open", p).Run() == nil }
 

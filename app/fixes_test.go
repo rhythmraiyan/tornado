@@ -214,3 +214,13 @@ func TestWindowFitsSmallScreens(t *testing.T) {
 		t.Fatalf("big screen changed the size: %dx%d", w, h)
 	}
 }
+
+func TestPickerStartsAtNearestExistingFolder(t *testing.T) {
+	d := t.TempDir()
+	if got := nearestExisting(filepath.Join(d, "Tornado", "Programs")); got != d {
+		t.Fatalf("got %q, want %q", got, d)
+	}
+	if nearestExisting("") != "" {
+		t.Fatal("empty path")
+	}
+}
