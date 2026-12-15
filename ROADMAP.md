@@ -46,7 +46,7 @@ Finished rows (#3, #4, #6, #12, #15) moved to the "Done" lists above.
 |---|---|---|---|---|
 | 1 | Browser setup | One click from the Chrome Web Store | Developer mode + "Load unpacked" | Publish to Chrome Web Store, Edge Add-ons, Firefox AMO; installer registers it via `ExtensionInstallForcelist`-style external-extension registry keys |
 | 2 | Trust | Signed EXE, no SmartScreen | Unsigned: "Windows protected your PC" | Free OSS signing via SignPath.io; reputation builds over releases |
-| 5 | Memory | ~20 MB, popups instant | Each progress popup starts its own WebView2 (≈80–150 MB, ~1 s to open) | Share one WebView2 environment, reuse a pooled popup, or make popups native Win32 |
+| 5 | Memory | ~20 MB, popups instant | Measured on Windows 11 (CI, Dec 2026): popups appear in ~50 ms and share one WebView2 browser; each adds ~15–30 MB. Main window + 4 popups ≈ 225 MB private in WebView2, Tornado.exe itself 31 MB | Lower: suspend hidden WebViews (`TrySuspend`), close finished popups sooner, native Win32 progress popups only if users ask |
 
 ### P1: engine and video quality
 | # | Gap | Fix |
