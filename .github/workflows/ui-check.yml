@@ -8,7 +8,10 @@ on:
 
 jobs:
   mac:
-    runs-on: macos-latest
+    # Intel Macs: in Dec 2026 GitHub ran out of Apple-silicon Macs and cancelled the
+    # job again and again. The app is still universal (arm64 + x86_64). Back to
+    # macos-latest once its queue is normal.
+    runs-on: macos-15-intel
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
