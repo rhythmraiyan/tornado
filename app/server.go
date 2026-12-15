@@ -580,13 +580,31 @@ func (s *Server) handleAPI(w http.ResponseWriter, r *http.Request) {
 		if boolean("dontAsk") {
 			m.UpdateSettings(map[string]json.RawMessage{"ask_before_download": json.RawMessage("false")})
 		}
-		m.Confirm(it, ConfirmOptions{Filename: str("filename"), Folder: str("folder"), Start: boolean("start")})
+		m.Confirm(it, ConfirmOptions{Filename: str("filename"), Folder: str("folder"), Start: boolean("start"), Replace: boolean("replace")})
 		s.shell.CloseProgress("c:" + it.ID)
 		ok()
 	case "cancelPending":
 		if it != nil {
 			go m.Remove(it, false)
 			s.shell.CloseProgress("c:" + it.ID)
+		}
+		ok()
+	case "useExisting":
+		// the File Info dialog found this file in the list: drop the new copy, go to the old one
+		if it != nil {
+			go m.Remove(it, false)
+			s.shell.CloseProgress("c:" + it.ID)
+		}
+		if old := m.Get(str("existing")); old != nil {
+			old.lock()
+			done, pth, folder := old.Status == "Completed", old.Path, old.Folder
+			old.unlock()
+			if done {
+				s.shell.Reveal(pth, folder)
+			} else {
+				m.Resume(old)
+				s.shell.OpenProgress(old.ID)
+			}
 		}
 		ok()
 	case "closeConfirm":

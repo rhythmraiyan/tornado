@@ -21,6 +21,9 @@ body{background:var(--surface-2);overflow:hidden}
 .meta b{color:var(--text);font-weight:500}
 .notice{margin-top:14px;padding:10px 12px;border-radius:10px;background:rgba(255,159,10,.12);color:var(--text);font-size:12.5px;line-height:1.45;display:none}
 .notice.err{background:rgba(229,55,43,.10)}
+.dup{display:none;gap:6px;margin-top:8px;flex-wrap:wrap}
+.dup .btn{height:28px;padding:0 12px;font-size:12px}
+.dup .btn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
 .foot{margin-top:auto;display:flex;align-items:center;gap:8px;padding-top:14px}
 .foot .btn{height:34px;padding:0 16px}
 .dont{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--text-2);cursor:pointer;margin-right:auto}
@@ -46,7 +49,12 @@ body{background:var(--surface-2);overflow:hidden}
     <span>Resume <b id="resume"><span class="skeleton"></span></b></span>
     <span>Type <b id="cat">—</b></span>
   </div>
-  <div class="notice" id="notice"></div>
+  <div class="notice" id="notice"><span id="noticeText"></span>
+    <div class="dup" id="dupActs">
+      <button class="btn" id="useOld"></button>
+      <button class="btn on" id="keepBoth">Keep both</button>
+      <button class="btn" id="replace">Replace old file</button>
+    </div></div>
 
   <div class="foot">
     <label class="dont" id="dont"><span class="chk" id="dontChk"></span>Don't ask again</label>
@@ -59,7 +67,7 @@ body{background:var(--surface-2);overflow:hidden}
 <script src="/static/common.js"></script>
 <script>
 const ID = new URLSearchParams(location.search).get("id");
-let info = null, folder = null, dontAsk = false, touched = false;
+let info = null, folder = null, dontAsk = false, touched = false, replace = false;
 $("#icFolder").innerHTML = I.folder; $("#dontChk").innerHTML = I.check;
 
 function paint(){
@@ -79,20 +87,38 @@ async function load(){
   $("#resume").textContent = r.resumable ? "Supported" : (r.size > 0 ? "Not supported" : "—");
   $("#cat").textContent = r.category;
   const n = $("#notice");
-  if (r.error) { n.textContent = r.error; n.className = "notice err"; n.style.display = "block"; }
-  else if (r.notice) { n.textContent = r.notice; n.className = "notice"; n.style.display = "block"; }
+  if (r.error) showNotice(r.error, true);
+  else if (r.notice) showNotice(r.notice, false);
   else n.style.display = "none";
+  // a duplicate: offer what IDM offers, without making the user retype anything
+  $("#useOld").style.display = r.dupId ? "" : "none";
+  $("#useOld").textContent = r.dupDone ? "Show the file I have" : "Go to that download";
+  const fileChoice = r.fileExists && !touched && !folder;
+  $("#keepBoth").style.display = $("#replace").style.display = fileChoice ? "" : "none";
+  $("#dupActs").style.display = !r.error && (r.dupId || fileChoice) ? "flex" : "none";
   paint();
   $("#start").focus();
 }
-$("#name").addEventListener("input", () => { touched = true; if (info) paint(); });
+function showNotice(text, err){
+  const n = $("#notice"); $("#noticeText").textContent = text;
+  n.className = "notice" + (err ? " err" : ""); n.style.display = "block";
+  if (err) $("#dupActs").style.display = "none";
+}
+function setReplace(on){ replace = on; $("#replace").classList.toggle("on", on); $("#keepBoth").classList.toggle("on", !on); }
+$("#keepBoth").onclick = () => setReplace(false);
+$("#replace").onclick = () => setReplace(true);
+$("#useOld").onclick = () => act("useExisting", {id: ID, existing: info.dupId});
+// a new name or folder means the old file is no longer in the way
+function choiceGone(){ if (replace) setReplace(false); $("#keepBoth").style.display = $("#replace").style.display = "none";
+  if (info && !info.dupId) $("#notice").style.display = "none"; }
+$("#name").addEventListener("input", () => { touched = true; choiceGone(); if (info) paint(); });
 $("#pick").onclick = async () => { const r = await act("pickFolder", {current: folder || (info && info.folder)});
-  if (r.folder) { folder = r.folder; $("#folder").textContent = folder; $("#folderNote").textContent = ""; } };
+  if (r.folder) { folder = r.folder; $("#folder").textContent = folder; $("#folderNote").textContent = ""; choiceGone(); } };
 $("#dont").onclick = () => { dontAsk = !dontAsk; $("#dontChk").classList.toggle("on", dontAsk); };
 async function go(start){
   $("#start").disabled = $("#later").disabled = true;
-  const r = await act("confirm", {id: ID, filename: touched ? $("#name").value.trim() : "", folder: folder || "", start, dontAsk});
-  if (!r.ok) { $("#start").disabled = $("#later").disabled = false; const n=$("#notice"); n.textContent=r.error; n.className="notice err"; n.style.display="block"; }
+  const r = await act("confirm", {id: ID, filename: touched ? $("#name").value.trim() : "", folder: folder || "", start, dontAsk, replace});
+  if (!r.ok) { $("#start").disabled = $("#later").disabled = false; showNotice(r.error, true); }
 }
 $("#start").onclick = () => go(true);
 $("#later").onclick = () => go(false);

@@ -32,22 +32,21 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 - ✅ **Cloud share links**: Google Drive (including the large-file virus-scan page), Dropbox, MediaFire, GitHub
 - ✅ **Self-repairing videos**: an outdated yt-dlp is updated and the download retried; network failures retry by themselves; exact browser cookies for yt-dlp; Origin on HLS/DASH
 - ✅ **Duplicate videos**: sending the same video again points to the existing download
+- ✅ **Duplicate files** (#12): the File Info dialog offers Keep both / Replace old file / Go to that download (or Show the file I have)
 - ✅ **Warning before pausing** a download the server can't resume
 - ✅ **Diagnostics**: `tornado.log` with per-download events, previous session kept
 - 🐛 Fixed: video progress could count the same bytes several times ("100 MB of 400 MB"), so videos looked like they downloaded again and again
 - 🐛 Fixed: any video error mentioning "page" was reported as needing a signed-in account
 
 ## Where Tornado loses today
+Finished rows (#3, #4, #6, #12, #15) moved to the "Done" lists above.
 
 ### P0: blocks adoption
 | # | Gap | IDM | Tornado today | Fix |
 |---|---|---|---|---|
 | 1 | Browser setup | One click from the Chrome Web Store | Developer mode + "Load unpacked" | Publish to Chrome Web Store, Edge Add-ons, Firefox AMO; installer registers it via `ExtensionInstallForcelist`-style external-extension registry keys |
 | 2 | Trust | Signed EXE, no SmartScreen | Unsigned: "Windows protected your PC" | Free OSS signing via SignPath.io; reputation builds over releases |
-| 3 | Pre-download dialog | "Download File Info": rename, choose folder, start now/later, category | Browser downloads start silently | Native-feeling dialog on catch, with "always do this" option |
-| 4 | Cookie safety | Not persisted | **Cookie headers saved in plain text in `state.json`** | Keep cookies in memory only, or encrypt with Windows DPAPI; wipe on completion |
 | 5 | Memory | ~20 MB, popups instant | Each progress popup starts its own WebView2 (≈80–150 MB, ~1 s to open) | Share one WebView2 environment, reuse a pooled popup, or make popups native Win32 |
-| 6 | Updates | Built-in updater | None; YouTube breaks yt-dlp every few weeks | Self-updater from GitHub Releases + silent daily `yt-dlp -U` |
 
 ### P1: engine and video quality
 | # | Gap | Fix |
@@ -57,10 +56,8 @@ IDM has shipped for 20+ years. Its engine is battle-tested, its browser integrat
 | 9 | Protocols: HTTP(S) only | FTP/FTPS, NTLM (Basic/Digest and saved site logins are done) |
 | 10 | Connections are a fixed number | Adaptive: start at 4, add parts while throughput rises, back off on 429/503, per-host limits to avoid bans |
 | 11 | One queue, one global speed limit | Multiple named queues with their own schedules; per-download speed limits |
-| 12 | Duplicates silently renamed | Ask: overwrite / rename / resume existing / skip |
 | 13 | Popup windows aren't remembered | Remember size/position; "always on top"; compact mode |
 | 14 | English only | Localisation (Bengali, Hindi, Spanish, Arabic, … via JSON strings) |
-| 15 | No automated tests in repo | Go unit tests for engine (range server, failures, resume), Playwright UI tests, Windows E2E in CI |
 
 ### P2: where Tornado can be much better than IDM
 | Idea | Why it beats IDM |

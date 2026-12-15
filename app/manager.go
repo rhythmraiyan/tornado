@@ -653,6 +653,7 @@ func (m *Manager) SetLogin(it *Item, user, pass string, remember bool) error {
 type ConfirmOptions struct {
 	Filename, Folder string
 	Start            bool
+	Replace          bool // a file of the same name in the folder is replaced, not kept
 }
 
 // PreviewInfo probes a pending download for the File Info dialog.
@@ -686,7 +687,7 @@ func (m *Manager) PreviewInfo(it *Item) map[string]any {
 	}
 	size, resumable, added := it.Size, it.Resumable, it.Added
 	it.unlock()
-	notice := ""
+	notice, dupID, dupDone := "", "", false
 	for _, o := range m.Items() {
 		if o == it {
 			continue
@@ -696,6 +697,7 @@ func (m *Manager) PreviewInfo(it *Item) map[string]any {
 		st, fin := o.Status, o.Finished
 		o.unlock()
 		if same {
+			dupID, dupDone = o.ID, st == "Completed"
 			if st == "Completed" {
 				notice = "You already downloaded this file " + time.Unix(fin, 0).Format("Jan 2, 15:04") + "."
 			} else {
@@ -704,12 +706,14 @@ func (m *Manager) PreviewInfo(it *Item) map[string]any {
 			break
 		}
 	}
-	if notice == "" && exists(filepath.Join(folder, name)) {
-		notice = "A file with this name already exists in that folder. Tornado will add a number to the new one."
+	fileExists := exists(filepath.Join(folder, name))
+	if notice == "" && fileExists {
+		notice = "A file with this name already exists in that folder."
 	}
 	_ = added
 	return map[string]any{"name": name, "size": size, "resumable": resumable, "folder": folder,
-		"category": CategoryFor(name), "url": url, "notice": notice, "error": probeErr, "kind": kind}
+		"category": CategoryFor(name), "url": url, "notice": notice, "error": probeErr, "kind": kind,
+		"dupId": dupID, "dupDone": dupDone, "fileExists": fileExists}
 }
 
 // Confirm applies the File Info dialog's choices and starts or parks the download.
@@ -722,6 +726,7 @@ func (m *Manager) Confirm(it *Item, o ConfirmOptions) {
 		it.Folder = o.Folder
 		it.CategoryBase = ""
 	}
+	it.Overwrite = o.Replace
 	if o.Start {
 		it.Status = "Queued"
 		it.ShowWindow = true
