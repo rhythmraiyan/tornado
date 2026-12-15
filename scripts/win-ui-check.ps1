@@ -84,6 +84,43 @@ Set-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Persona
 Invoke-WebRequest -UseBasicParsing -Headers $Ext "$Api/show" | Out-Null
 Shot "6-dark-mode" 4
 
+# 7. cost of popups: WebView2 processes and memory, and how fast each new popup appears
+Add-Type @"
+using System; using System.Runtime.InteropServices; using System.Collections.Generic;
+public static class Wins {
+  delegate bool EnumProc(IntPtr h, IntPtr l);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static int Count(uint pid) {
+    int n = 0;
+    EnumWindows((h, l) => { uint p; GetWindowThreadProcessId(h, out p); if (p == pid && IsWindowVisible(h)) n++; return true; }, IntPtr.Zero);
+    return n;
+  }
+}
+"@
+function Mem($label) {
+  $wv = @(Get-Process msedgewebview2 -ErrorAction SilentlyContinue)
+  $t = @(Get-Process Tornado -ErrorAction SilentlyContinue)
+  $wvp = ($wv | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB
+  $wvw = ($wv | Measure-Object WorkingSet64 -Sum).Sum / 1MB
+  $tp = ($t | Measure-Object PrivateMemorySize64 -Sum).Sum / 1MB
+  Write-Host ("MEASURE {0}: webview2 processes={1} private={2:N0}MB working={3:N0}MB; Tornado.exe private={4:N0}MB" -f $label, $wv.Count, $wvp, $wvw, $tp)
+}
+$tpid = [uint32](Get-Process Tornado | Select-Object -First 1).Id
+Mem "before new popups (windows open: $([Wins]::Count($tpid)))"
+foreach ($i in 1..3) {
+  $before = [Wins]::Count($tpid)
+  $sw = [Diagnostics.Stopwatch]::StartNew()
+  Post "/cli" "{`"urls`":[`"http://127.0.0.1:8765/Measure$i.iso`"]}" | Out-Null
+  while ([Wins]::Count($tpid) -le $before -and $sw.ElapsedMilliseconds -lt 10000) { Start-Sleep -Milliseconds 20 }
+  $shown = $sw.ElapsedMilliseconds
+  Start-Sleep 3
+  Write-Host "MEASURE popup $i window shown after ${shown} ms"
+  Mem "after popup $i"
+}
+Shot "7-many-popups" 1
+
 Post "/quit" "{}"
 Start-Sleep 4
 Get-Process Tornado -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "still running: $($_.Id)"; Stop-Process $_ -Force }
