@@ -77,6 +77,7 @@ type Item struct {
 	ETag         string            `json:"etag,omitempty"`         // the file's version, as the server named it
 	LastModified string            `json:"lastModified,omitempty"` // when the server says the file last changed
 	FromBrowser  bool              `json:"fromBrowser,omitempty"`
+	Overwrite    bool              `json:"overwrite,omitempty"` // replace a file of the same name instead of numbering
 	ShowWindow   bool              `json:"-"`
 	itemLim      *rateLimiter
 
@@ -637,7 +638,11 @@ func (it *Item) runFile(ctx context.Context) error {
 				it.unlock()
 				return err
 			}
-			it.Path = UniquePath(filepath.Join(it.Folder, SafeFilename(it.Filename)))
+			it.Path = filepath.Join(it.Folder, SafeFilename(it.Filename))
+			// replacing is allowed only for a finished file, never for another download's part
+			if !it.Overwrite || exists(it.Path+PartExt) {
+				it.Path = UniquePath(it.Path)
+			}
 			it.Filename = filepath.Base(it.Path)
 		}
 		it.unlock()
@@ -685,6 +690,9 @@ func (it *Item) runFile(ctx context.Context) error {
 	}
 	it.lock()
 	final := it.Path
+	if exists(final) && it.Overwrite {
+		_ = os.Remove(final) // if the old file is open in another program, keep both instead
+	}
 	if exists(final) {
 		final = UniquePath(final)
 		it.Path, it.Filename = final, filepath.Base(final)
